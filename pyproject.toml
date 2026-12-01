@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xpm-memory"
+version = "0.1.0"
+description = "Cross-AI Project Memory & Low-Token Context Governor"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["ai", "memory", "context-governor", "sqlite", "fts5", "git-worktree"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+
+[project.scripts]
+xpm = "xpm.cli:main"
+xpm-agy-hook = "xpm.agy_hook:main"
+
+[tool.setuptools.packages.find]
+include = ["xpm*"]
