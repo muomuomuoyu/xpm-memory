@@ -12,6 +12,7 @@ from .core import Memory
 from .governor import (BUDGETS, EXPLICIT, frame, prior_task, read_required, recovery_fragments,
                        reserve, save_frame, select_tier, simple_readonly, unread_requirements)
 from .install import locate
+from .registry import check_dependencies
 from .search import clip, weight
 from .storage import Error, atomic, json_text, now, process_lock, safe_text, transaction, uid
 
@@ -133,7 +134,11 @@ def _knowledge(memory, hits, limit=4):
                 rule = f"继续修改前读取完整模块规则：python tools/project_memory.py rules --category {category}"
             parts.append((f"rule:{category}:{digest}", 0, rule, True))
     for hit in hits[:limit]:
-        line = f"参考 {hit['title']} · {clip(hit['summary'], 115)} · XPM read {hit['id']}"
+        if hit.get("validity") in {"superseded", "deprecated", "conflicted", "source_changed", "source_missing", "review_required", "historical"}:
+            continue
+        label = ("参考" if hit.get("verified") else "参考(用户确认)" if hit.get("user_confirmed")
+                 else "参考(旧版用户陈述)" if hit.get("legacy_user_assertion") else "参考(未验证)")
+        line = f"{label} {hit['title']} · {clip(hit['summary'], 115)} · XPM read {hit['id']}"
         parts.append((hit["id"], hit["revision"], line, False))
     return parts
 
@@ -151,8 +156,10 @@ def _prompt_context(memory, state, prompt, simulated, reservations):
     parent = memory.task(state["parent"]) if state["parent"] else None
     tier = select_tier(prompt, parent, state["session"])
     budget = BUDGETS[tier]
-    hits, _ = memory.retrieve(prompt, task=state["id"], strict=True)
-    parts = [] if simple_readonly(prompt) else _knowledge(memory, hits)
+    memory.refresh_loaded(state["session"], state["cwd"])
+    hits, _ = memory.retrieve(prompt, task=state["id"], strict=True, project_root=state["cwd"])
+    invalidations = memory.pending_invalidations(state["session"])
+    parts = invalidations + ([] if simple_readonly(prompt) else _knowledge(memory, hits))
     if tier == "handoff":
         inherited = recovery_fragments(memory, parent, budget - 400, reader_task=state["id"])
         parts = inherited + parts
@@ -203,6 +210,7 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
                           "at": time.time(), "phase": "post"}
                 save_frame(memory, session, change)
             task = memory.task(change["task"])
+            memory.refresh_loaded(session, task["cwd"])
             budget = BUDGETS["compact"]
             requirements = memory.effective_requests(task["id"])
             parts = recovery_fragments(memory, task, budget - 350)
@@ -210,12 +218,15 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
                 read_required(memory, session, change["generation"], requirements)
             query = task["goal"]
             hits, _ = memory.retrieve(query, category=None, strict=True, task=None,
-                                      branch_override=task["branch"], base_override=task["base_commit"])
-            return _issue(memory, session, task["turn"], name, task["id"], budget, parts + _knowledge(memory, hits),
-                          simulated, reservations)
+                                      branch_override=task["branch"], base_override=task["base_commit"],
+                                      project_root=task["cwd"])
+            invalidations = memory.pending_invalidations(session)
+            return _issue(memory, session, task["turn"], name, task["id"], budget,
+                          invalidations + parts + _knowledge(memory, hits), simulated, reservations)
         if event.get("source") == "resume" and current and current[0]["status"] in {"interrupted", "paused", "blocked"}:
             task = current[0]
-            parts = recovery_fragments(memory, task, BUDGETS["startup"], full=False)
+            memory.refresh_loaded(session, task["cwd"])
+            parts = memory.pending_invalidations(session) + recovery_fragments(memory, task, BUDGETS["startup"], full=False)
             return _issue(memory, session, task["turn"], name, task["id"], BUDGETS["startup"], parts,
                           simulated, reservations)
         return {}

@@ -2,7 +2,7 @@ name: XPM CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feat/memory-integrity-verification-integrated ]
   pull_request:
     branches: [ main, master ]
 

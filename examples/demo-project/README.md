@@ -6,3 +6,5 @@ A completely fictional microservice gateway project used to demonstrate XPM (Cro
 - `gateway`: Edge token-bucket rate limiter & request router
 - `cache`: Singleflight response cache
 - `ops`: Kubernetes deployment manifests
+
+All seeded records are fictional and unverified. The demo never enrolls an operator, creates an approval, or claims successful technical verification.

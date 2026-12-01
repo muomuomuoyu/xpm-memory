@@ -7,6 +7,8 @@
 
 ## Implementation Status
 
+For the unpublished takeover candidate, **Verified** denotes relevant local tests, not independent live-client or all-platform certification. See [current audit](INTEGRITY_TAKEOVER.md).
+
 | Feature / Component | Status | Verification Evidence / Limitations |
 |---|---|---|
 | Markdown + Git Worktree storage & `recover` | **Verified** | Tested across `test_xpm.py`, `test_recovery.py` (incomplete commit & staged deletion) |
@@ -17,6 +19,12 @@
 | Actual model request token usage | **Post-Hoc Accounting Only** | Imported via `ingest_usage` / `codex usage --events`; live pre-request cap not implemented |
 | Multi-process locking, claims & `handoff`/`takeover` | **Verified** | Tested in `test_xpm.py` (cross-platform case semantics) & `test_recovery.py` |
 | Lightweight Source Registry | **Verified** | Tested in `test_xpm_fixes.py` |
+| Knowledge Identity (`knowledge_key`) & Lifecycle (`validity`) | **Verified** | Cross-category topic conflict guard, `supersedes` in `add()`/`update()`, tested in `test_integrity_v2.py` |
+| Incremental Dependency Tracker (`memory_dependencies`) | **Verified** | SQLite-indexed candidate/file queries, rename/delete/branch-switch detection, `permanent_spec` protection |
+| Stale Memory Guard & Context Invalidation | **Verified** | Automatic candidate validity check in `search`/`read`/`context`/hooks, deduplicated `XPM INVALIDATED` notices |
+| Deterministic Verification Gate & Evidence Ledger | **Verified** | Operator-enrolled policy approval, policy/claim hash binding, task/input coverage, current evidence recheck, and version-bound operator confirmations. Generic command exit does not prove a specific technical claim. |
+| v1 -> v2 Schema Migration (`migrate`) | **Verified** | SQLite Backup API, interrupt recovery, post-commit rollback, preserves historical session receipt bytes and legacy permanent specifications; 14 historical fixture files byte-matched to the published v0.1.0 Git blob IDs; final integrated candidate independently tested on Linux |
+| Unity / Blender / Maven / JS Adapters | **Simulated Stubs Only** | `SimulatedValidator` stubs only; real client runtime adapters planned; simulated evidence cannot promote |
 | Manual / Generic AI CLI (`tools/project_memory.py`) | **Verified** | Full task, search, claim, handoff, and receipt lifecycle |
 | Codex CLI 11-event Hook dispatcher (simulated) | **Verified (Simulated)** | Tested in `test_xpm.py`, `test_recovery.py`, `test_governor.py` |
 | Codex CLI native `hooks/list` & live enforcement | **Experimental / Pending Native Trust** | `codex app-server` discovers 11 hooks; live `ENFORCED` session requires user `/hooks` trust |

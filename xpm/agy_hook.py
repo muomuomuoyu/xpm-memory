@@ -5,6 +5,7 @@ import re
 import sys
 
 from .core import Memory
+from .governor import frame, reserve
 from .search import clip
 from .storage import transaction
 
@@ -41,10 +42,20 @@ def handle_antigravity_hook(memory, payload):
     cwd = payload.get("cwd") or str(Path.cwd())
 
     if event in {"SessionStart", "PreInvocation"}:
-        if not prompt:
-            return {}
         existing = _latest_task(memory, session)
         if existing:
+            memory.refresh_loaded(session, existing["cwd"])
+            parts = memory.pending_invalidations(session)
+            if not parts:
+                return {}
+            gen = frame(memory, session)["generation"]
+            turn = str(payload.get("turnId") or existing["turn"])
+            batch = reserve(memory, session, turn, gen, existing["id"], f"antigravity_{event.lower()}", 300, parts)
+            if not batch["text"]:
+                return {}
+            batch["finalize"](True)
+            return {"injectSteps": [{"systemMessage": {"systemMessage": batch["text"]}}]}
+        if not prompt:
             return {}
         goal = clip(prompt.replace("\n", " "), 120)
         state = memory.begin(
@@ -58,11 +69,21 @@ def handle_antigravity_hook(memory, payload):
             request_source=f"antigravity_{event.lower()}",
         )
         hits = state.get("context", {}).get("results", [])[:4]
-        refs = "; ".join(f"{h['id'][:8]} {h['title']}" for h in hits) or "无直接命中，请按分类 search"
+        fragments = [(h["id"], h["revision"], f"{h['id'][:8]} {h['title']}" +
+                      ("" if h.get("verified") else "(用户确认)" if h.get("user_confirmed") else "(未验证)"), False)
+                     for h in hits]
+        invalidations = memory.pending_invalidations(session)
+        gen = frame(memory, session)["generation"]
+        batch = reserve(memory, session, "turn-1", gen, state["id"], f"antigravity_{event.lower()}",
+                        300, invalidations + fragments)
+        if batch["text"]:
+            batch["finalize"](True)
+        refs = batch["text"] or "无直接命中，请按分类 search"
+        inv_text = ""
         msg = (
             f"XPM 已自动登记任务 {state['id']}（检索命中：{refs}）。"
             "先 read <8位前缀> --task " + state["id"] + " 与 sources check；信息充足且来源未变时不重读原始报告。"
-            "结束前运行 finish（只读分析写入独立记忆库，不改项目文件）。"
+            "结束前运行 finish（只读分析写入独立记忆库，不改项目文件）。" + inv_text
         )
         return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 

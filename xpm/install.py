@@ -83,7 +83,7 @@ def initialize(root, source_repo=None, runtime=None, *, project_name=None, profi
         resolved_categories = _resolve_categories(profile=profile, categories=categories)
         docs = {
             "CONFIG.json": json_text({
-                "schema_version": 1,
+                "schema_version": 2,
                 "project_name": resolved_name,
                 "project_id": f"{slug}-{uid()}",
                 "runtime": str(runtime),

@@ -12,10 +12,14 @@ from .core import Memory
 from .governor import ingest_usage, request_output, usage_report
 from .hooks import EVENTS, config_identity, protected
 from .install import configure_hooks, initialize, link, locate
+from .migrate import migrate_v1_to_v2
 from .native import hook_listing
-from .registry import (check_referenced_sources, link_source_memory, list_sources,
+from .registry import (check_dependencies, check_referenced_sources, link_source_memory, list_sources,
                        registry_stats, scan_doc_sources)
 from .storage import Error, git, git_value, json_text, now, reject_sensitive, safe_text, transaction, uid
+from .verify import (approve_policy, claim_fingerprint, compute_policy_hash, get_evidence, is_evidence_current,
+                     list_evidence, load_verification_policy, record_user_confirmation, run_verification)
+from .operator import enroll_operator, prompt_passphrase
 
 
 def make_parser():
@@ -106,6 +110,7 @@ def make_parser():
             sub.add_argument("--remaining", help="未完成事项（逗号分隔）")
             sub.add_argument("--affected-files", help="受影响文件（逗号分隔）")
             sub.add_argument("--executed", help="实际执行内容（省略时同 summary）")
+            sub.add_argument("--evidence-ids", help="验证证据 ID（逗号分隔）")
         if name == "checkpoint":
             sub.add_argument("--remaining", help="未完成事项（逗号分隔）")
             sub.add_argument("--next-step", help="下一步建议")
@@ -162,6 +167,42 @@ def make_parser():
     src_link.add_argument("memory_id")
     src_link.add_argument("--status", default="imported")
     source_actions.add_parser("stats")
+    src_deps = source_actions.add_parser("deps")
+    src_deps.add_argument("target", nargs="?")
+    src_deps.add_argument("--apply", action="store_true")
+    src_deps.add_argument("--verify-binary", action="store_true")
+
+    verify_cmd = commands.add_parser("verify", help="确定性技术验收与证据账本")
+    verify_actions = verify_cmd.add_subparsers(dest="verify_action", required=True)
+    v_approve = verify_actions.add_parser("approve", help="Human operator approves exact policy contents")
+    v_approve.add_argument("policy_id")
+    v_claim = verify_actions.add_parser("claim-hash", help="Print exact claim fingerprint for operator review")
+    v_claim.add_argument("id")
+    v_run = verify_actions.add_parser("run")
+    v_run.add_argument("policy_id")
+    v_run.add_argument("--task", default="")
+    v_list = verify_actions.add_parser("list")
+    v_list.add_argument("--task")
+    v_check = verify_actions.add_parser("check")
+    v_check.add_argument("evidence_id")
+
+    promote_cmd = commands.add_parser("promote", help="基于验证证据晋升正式知识")
+    promote_cmd.add_argument("id")
+    promote_cmd.add_argument("--revision", type=int, required=True)
+    promote_cmd.add_argument("--evidence", required=True, help="逗号分隔的验证证据 ID")
+
+    confirm_cmd = commands.add_parser("confirm", help="记录可信用户或视觉验收确认")
+    confirm_cmd.add_argument("target_type", choices=("task_visual", "task_user", "memory_user"))
+    confirm_cmd.add_argument("target_id")
+    confirm_cmd.add_argument("--kind", required=True, choices=("visual_accepted", "user_approved"))
+    confirm_cmd.add_argument("--hash", default="")
+    confirm_cmd.add_argument("--by", default="operator")
+    confirm_cmd.add_argument("--path", action="append", default=[], help="Artifact path to bind confirmation; repeat as needed")
+    operator_cmd = commands.add_parser("operator", help="Human-controlled local approval authority")
+    operator_cmd.add_subparsers(dest="operator_action", required=True).add_parser("init")
+
+    migrate_cmd = commands.add_parser("migrate", help="将 v1 记忆库安全迁移至 v2")
+    migrate_cmd.add_argument("--project-root", type=Path, help="关联项目目录（用于建立依赖快照）")
     codex = commands.add_parser("codex", help="管理 Codex 项目 Hooks")
     nested = codex.add_subparsers(dest="codex_action", required=True)
     for name in ("install", "uninstall", "doctor", "status", "audit", "test", "repair", "receipts", "recover", "maintenance", "usage"):
@@ -206,7 +247,7 @@ def payload(args):
                 data[field] = val
         if getattr(args, "next_step", None) is not None:
             data["next_step"] = args.next_step
-        for csv_field in ("tags", "remaining", "affected_files", "completed"):
+        for csv_field in ("tags", "remaining", "affected_files", "completed", "evidence_ids"):
             val = getattr(args, csv_field, None)
             if val is not None:
                 data[csv_field] = [item.strip() for item in val.split(",") if item.strip()]
@@ -400,17 +441,20 @@ def execute(memory, project, args, command):
         if not query and (name == "context" or not has_filter):
             raise Error("请输入检索关键词、任务 ID，或指定 --category/--provenance 过滤条件")
         if name == "context":
-            return memory.context(query, task=task, budget=args.budget, **options)
-        return memory.search(query, failures=name == "failures", **options)
+            return memory.context(query, task=task, budget=args.budget, project_root=project, **options)
+        hits = memory.search(query, failures=name == "failures", project_root=project, **options)
+        if not args.history:
+            memory.note_exposures(task, hits)
+        return hits
     if name == "rules":
         return memory.rules(args.category)
     if name == "read":
-        items = [memory.read(item_id, args.task, args.repeat) for item_id in args.id]
+        items = [memory.read(item_id, args.task, args.repeat, project_root=project) for item_id in args.id]
         return items[0] if len(items) == 1 else items
     if name == "related":
-        record = memory.read(args.id)
-        hits = memory.search(" ".join([record["title"], *record["tags"], *record["aliases"]]), scope=record["scope"])
-        direct = [memory.read(item) for item in record["related_ids"]]
+        record = memory.read(args.id, project_root=project)
+        hits = memory.search(" ".join([record["title"], *record["tags"], *record["aliases"]]), scope=record["scope"], project_root=project)
+        direct = [memory.read(item, project_root=project) for item in record["related_ids"]]
         return {"direct": [{k: v for k, v in item.items() if k != "body"} for item in direct],
                 "search": [hit for hit in hits if hit["id"] != args.id]}
     if name == "history":
@@ -419,7 +463,7 @@ def execute(memory, project, args, command):
     if name == "archive":
         return memory.update(args.id, args.revision, {"status": "deprecated"})
     if name == "begin":
-        return memory.begin(args.goal, agent=args.agent or "manual", session=args.session, turn=args.turn, cwd=Path.cwd(),
+        return memory.begin(args.goal, agent=args.agent or "manual", session=args.session, turn=args.turn, cwd=project,
                             instance=args.instance, parent=args.parent, pid=args.pid, budget=args.budget, category=args.category,
                             original=args.request_file.read_text(encoding="utf-8-sig") if args.request_file else None,
                             request_source="cli_user_file" if args.request_file else None)
@@ -468,8 +512,39 @@ def execute(memory, project, args, command):
         return run_claimed(memory, project, args, command)
     if name in {"add", "update", "dedup"}:
         data = payload(args)
-        return memory.update(args.id, args.revision, data) if name == "update" else (
-            memory.add(data) if name == "add" else memory.duplicates(data))
+        return memory.update(args.id, args.revision, data, project_root=project) if name == "update" else (
+            memory.add(data, project_root=project) if name == "add" else memory.duplicates(data))
+    if name == "promote":
+        ev_ids = [item.strip() for item in args.evidence.split(",") if item.strip()]
+        return memory.promote(args.id, args.revision, ev_ids, project_root=project)
+    if name == "operator":
+        return enroll_operator(memory, prompt_passphrase(enrollment=True))
+    if name == "confirm":
+        return record_user_confirmation(
+            memory, args.target_type, args.target_id,
+            kind=args.kind, target_hash=args.hash, confirmed_by=args.by, source="operator_cli",
+            operator_passphrase=prompt_passphrase(), watched_paths=args.path,
+        )
+    if name == "migrate":
+        return migrate_v1_to_v2(memory, project_root=args.project_root or project)
+    if name == "verify":
+        action = args.verify_action
+        if action == "approve":
+            policy = load_verification_policy(memory, args.policy_id)
+            digest = compute_policy_hash(policy)
+            print("Review this exact policy before approval:\n" + json.dumps(policy, ensure_ascii=False, indent=2), file=sys.stderr)
+            return approve_policy(memory, args.policy_id, operator_passphrase=prompt_passphrase(), expected_hash=digest)
+        if action == "claim-hash":
+            return {"id": args.id, "claim_hash": claim_fingerprint(memory.index.get(args.id)[1])}
+        if action == "run":
+            return run_verification(memory, project, args.policy_id, task_id=args.task)
+        if action == "list":
+            return list_evidence(memory, task_id=args.task)
+        if action == "check":
+            ev = get_evidence(memory, args.evidence_id)
+            if not ev:
+                raise Error(f"找不到验证证据: {args.evidence_id}")
+            return {"evidence_id": ev["evidence_id"], "current": is_evidence_current(memory, project, ev), "evidence": ev}
     if name == "recover":
         return restore(memory, args)
     if name == "sources":
@@ -477,6 +552,9 @@ def execute(memory, project, args, command):
         if action == "check":
             return check_referenced_sources(memory, project, apply=args.apply,
                                             target=args.target, verify_binary=args.verify_binary)
+        if action == "deps":
+            return check_dependencies(memory, project, apply=args.apply,
+                                      target=args.target, verify_binary=args.verify_binary)
         if action == "scan":
             return scan_doc_sources(memory, args.root, apply=args.apply, project_root=project)
         if action == "list":
@@ -497,7 +575,9 @@ def human(value):
         if not value:
             return "无结果"
         if all(isinstance(row, dict) and "title" in row and "body" not in row and "already_loaded" not in row for row in value):
-            return "\n".join(f"{item['title']}  [{item.get('id', '')}]  {item.get('summary', '')}" for item in value)
+            return "\n".join(f"{item['title']}  [{item.get('id', '')}]  "
+                             f"({('verified' if item.get('verified') else 'user-confirmed' if item.get('user_confirmed') else 'unverified/history')}) "
+                             f"{item.get('summary', '')}" for item in value)
     if isinstance(value, dict) and "text" in value:
         return value["text"]
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)

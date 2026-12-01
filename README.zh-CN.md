@@ -2,9 +2,11 @@
 
 [English README (README.md)](README.md)
 
-**XPM (Cross-AI Project Memory)** 是一个处于 **Alpha 阶段**（`v0.1.0`）的轻量级、本地优先、零第三方 Python 依赖的跨 AI 项目记忆管理系统，提供持久化知识库、任务交接、资源占用锁以及极低 Token 消耗的上下文治理能力。
+**XPM (Cross-AI Project Memory)** 是一个处于 **Alpha 阶段**（`v0.2.0-alpha`）的轻量级、本地优先、零第三方 Python 依赖的跨 AI 项目记忆管理系统，提供持久化知识库、知识完整性与确定性验收门禁、任务交接、资源占用锁以及极低 Token 消耗的上下文治理能力。
 
 系统将正式知识（`chapter`、`decision`、`failure`）与会话记录以结构化 Markdown 保存在独立的 Git Worktree（`.memory/`）中，配合可重建的 SQLite FTS5 索引（`index.sqlite3`）与事务型运行状态库（`state.sqlite3`）。
+
+> **未发布的整合候选版（0.2.0a1）**：运行时代码保持接管版不变；使用与正式 v0.1.0 标签匹配的迁移夹具，在 Linux 上通过 52 项测试（含新增演示项目回归测试）。此前接管包在用户 Windows 环境同样通过 51 项测试（用户提供的日志）。参阅[整合验收报告](docs/reports/INTEGRATION_REVIEW.md)与[操作者授权流程](docs/INTEGRITY_TAKEOVER.md)。原 v0.1.0 报告仅为历史资料，不构成本候选版验收证明。
 
 ## 核心特性
 
@@ -66,8 +68,8 @@ python tools/project_memory.py finish <任务ID> --status completed --summary "�
 
 ## 实测性能与上下文降幅（Alpha）
 
-- **上下文降幅（`tests/context_comparison.py`）**：在本地确定性负载回放实验（8 条虚构记录、3 轮对话 + 1 次压缩、3 条关键约束）中，XPM 治理模式（`xpm_governed`）估算注入 **407** Token，对比传统全量加载（`3,236` Token）**下降 87.42%**，关键约束保留率 `1.000`、检索召回率 `1.000`。*适用范围说明：该指标基于 `xpm.search.weight` 启发式估算，非真实模型 API 计费数据（`model_measurements: null`）。*
-- **检索与内存开销（`tests/benchmark.py --size 1000`）**：在隔离的 1,000 条虚构记录（SQLite FTS5 + Git Worktree）基准测试中，混合检索中位耗时 **2.03 ms**（P95 **2.43 ms**），上下文整理 **2.90 ms**，Python 检索峰值内存分配（`tracemalloc`）为 **68.5 KiB**。
+- **上下文降幅（`tests/context_comparison.py`）**：在本地确定性负载回放实验（8 条虚构记录、3 轮对话 + 1 次压缩、3 条关键约束）中，XPM 治理模式（`xpm_governed`）估算注入 **453** Token，对比传统全量加载（`3,236` Token）**下降 86.0%**，关键约束保留率 `1.000`、检索召回率 `1.000`。*适用范围说明：该指标基于 `xpm.search.weight` 启发式估算，非真实模型 API 计费数据（`model_measurements: null`）。*
+- **检索与内存开销（`tests/benchmark.py --size 1000`）**：在隔离的 1,000 条虚构记录（SQLite FTS5 + Git Worktree）基准测试中，本次接手审计候选版的 Linux 实测混合检索中位耗时 **5.74 ms**（P95 **6.13 ms**），上下文整理 **6.64 ms**，Python 检索峰值内存分配（`tracemalloc`）为 **80.2 KiB**。该实验使用虚构文本记录，不能代替大规模真实依赖测试。
 
 ## 文档导航
 

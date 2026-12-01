@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 
-from .storage import Error, FORMAL, json_text, now, transaction, uid
+from .storage import Error, FORMAL, git_value, json_text, now, transaction, uid
 
 TEXT_DOC_EXTS = {
     ".md", ".txt", ".json", ".py", ".ps1", ".cmd", ".bat", ".yaml", ".yml",
@@ -47,6 +47,22 @@ def setup_registry(connection):
         );
         CREATE INDEX IF NOT EXISTS idx_xpm_source_sha ON source_registry(sha256);
         CREATE INDEX IF NOT EXISTS idx_xpm_source_status ON source_registry(scope, status);
+        CREATE TABLE IF NOT EXISTS memory_dependencies (
+            memory_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            file_path TEXT NOT NULL,
+            sha256 TEXT NOT NULL DEFAULT '',
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            mtime TEXT NOT NULL DEFAULT '',
+            stat_only INTEGER NOT NULL DEFAULT 0,
+            git_branch TEXT NOT NULL DEFAULT '',
+            git_commit TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'valid',
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY(memory_id, revision, file_path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_mem_dep_file ON memory_dependencies(file_path, status);
+        CREATE INDEX IF NOT EXISTS idx_mem_dep_mem ON memory_dependencies(memory_id, revision);
     """)
 
 
@@ -349,4 +365,226 @@ def registry_stats(memory):
     }
     total = sum(by_status.values())
     unique_sha = memory.state.execute("SELECT COUNT(DISTINCT sha256) FROM source_registry WHERE sha256<>''").fetchone()[0]
-    return {"total_sources": total, "unique_sha256": unique_sha, "by_status": by_status}
+    dep_total = memory.state.execute("SELECT COUNT(*) FROM memory_dependencies").fetchone()[0]
+    return {"total_sources": total, "unique_sha256": unique_sha, "by_status": by_status, "memory_dependencies": dep_total}
+
+
+def _normalize_workspace_ref(raw, project_root: Path):
+    match = SHA_REF_RE.match(raw.strip())
+    rel = (match.group(1) if match else raw).strip()
+    sha = match.group(2).casefold() if match else ""
+    if not rel or "://" in rel:
+        return None, ""
+    root = Path(project_root).resolve()
+    try:
+        if re.match(r"^[A-Za-z]:[/\\]", rel) and not Path(rel).is_absolute():
+            return None, ""
+        path = (root / rel).resolve()
+        if not path.is_relative_to(root) or path == root:
+            return None, ""
+        return path.relative_to(root).as_posix(), sha
+    except (OSError, ValueError):
+        return None, ""
+
+
+def build_dependency_snapshots(memory, record, project_root: Path):
+    """Build candidate dependency snapshots before publishing; returns (snapshots, missing_files)."""
+    if record.get("type") not in FORMAL:
+        return [], []
+    project_root = Path(project_root).resolve()
+    has_git = (project_root / ".git").exists()
+    branch = git_value(project_root, "branch", "--show-current") if has_git else ""
+    commit = git_value(project_root, "rev-parse", "HEAD") if has_git else ""
+    candidates = {}
+    missing = []
+    for raw in (*record.get("source_refs", []), *record.get("affected_files", []), *record.get("affected_assets", [])):
+        rel_posix, embedded_sha = _normalize_workspace_ref(raw, project_root)
+        if rel_posix and (rel_posix not in candidates or embedded_sha):
+            candidates[rel_posix] = embedded_sha
+        elif not rel_posix and "://" not in raw:
+            missing.append(raw)
+    snapshots = []
+    stamp = now()
+    for rel_posix, embedded_sha in sorted(candidates.items()):
+        fp = project_root / rel_posix
+        if not fp.exists():
+            missing.append(rel_posix)
+            snapshots.append((
+                record["id"], record["revision"], rel_posix, embedded_sha, 0, "", 0,
+                branch, commit, "missing", stamp,
+            ))
+        elif not fp.is_file():
+            missing.append(rel_posix)
+            continue
+        else:
+            st = fp.stat()
+            size_bytes = st.st_size
+            mtime = _format_mtime(st)
+            lightweight = _is_lightweight_doc(fp, size_bytes)
+            stat_only = 0 if lightweight else 1
+            sha = file_sha256(fp) if lightweight else embedded_sha
+            if embedded_sha and file_sha256(fp) != embedded_sha:
+                missing.append(rel_posix + " (recorded SHA-256 mismatch)")
+            snapshots.append((
+                record["id"], record["revision"], rel_posix, sha, size_bytes, mtime, stat_only,
+                branch, commit, "valid", stamp,
+            ))
+    return snapshots, missing
+
+
+def write_dependency_snapshots(memory, snapshots):
+    if not snapshots:
+        return
+    setup_registry(memory.state)
+    with transaction(memory.state):
+        for row in snapshots:
+            memory.state.execute(
+                """INSERT OR REPLACE INTO memory_dependencies
+                   (memory_id, revision, file_path, sha256, size_bytes, mtime, stat_only,
+                    git_branch, git_commit, status, recorded_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                row,
+            )
+
+
+def sync_memory_dependencies(memory, record, project_root: Path):
+    """Record per-memory, per-revision source file fingerprints in memory_dependencies."""
+    snapshots, _ = build_dependency_snapshots(memory, record, project_root)
+    write_dependency_snapshots(memory, snapshots)
+    return [row[2] for row in snapshots]
+
+
+def _git_renames(project_root: Path):
+    renames = {}
+    if not (project_root / ".git").exists():
+        return renames
+    out = git_value(project_root, "status", "--porcelain")
+    for line in out.splitlines():
+        if len(line) > 4 and line[:2].strip().startswith("R") and " -> " in line[3:]:
+            old_p, new_p = line[3:].split(" -> ", 1)
+            renames[old_p.strip().strip('"')] = new_p.strip().strip('"')
+    return renames
+
+
+def check_dependencies(memory, project_root: Path, *, apply=False, target=None, changed_files=None,
+                       memory_ids=None, verify_binary=False):
+    """Incrementally check only indexed dependencies for candidate memories or changed files."""
+    if apply and not memory._writer_depth:
+        with memory.writer():
+            return check_dependencies(memory, project_root, apply=apply, target=target,
+                                      changed_files=changed_files, memory_ids=memory_ids, verify_binary=verify_binary)
+    setup_registry(memory.state)
+    project_root = Path(project_root).resolve()
+
+    clauses = ["status IN ('valid','changed','missing')"]
+    params = []
+    if memory_ids is not None:
+        mids = list(dict.fromkeys(memory_ids))
+        if not mids:
+            return {"checked_dependencies": 0, "affected_memories": [], "protected_permanent_specs": [], "applied": bool(apply)}
+        clauses.append("memory_id IN (" + ",".join("?" for _ in mids) + ")")
+        params.extend(mids)
+    if target:
+        norm_t = Path(target).as_posix().lstrip("./")
+        clauses.append("(file_path=? OR file_path LIKE ?)")
+        params.extend([norm_t, "%/" + norm_t])
+    elif changed_files is not None:
+        rels = []
+        for p in changed_files:
+            rel, _ = _normalize_workspace_ref(p, project_root)
+            if rel:
+                rels.append(rel)
+        if not rels:
+            return {"checked_dependencies": 0, "affected_memories": [], "protected_permanent_specs": [], "applied": bool(apply)}
+        clauses.append("file_path IN (" + ",".join("?" for _ in rels) + ")")
+        params.extend(rels)
+
+    deps = [dict(row) for row in memory.state.execute(
+        f"SELECT * FROM memory_dependencies WHERE {' AND '.join(clauses)}", params
+    )]
+    if not deps:
+        return {"checked_dependencies": 0, "affected_memories": [], "protected_permanent_specs": [], "applied": bool(apply)}
+
+    needed_ids = list({d["memory_id"] for d in deps})
+    docs_by_id = {}
+    for row in memory.index.db.execute(
+        "SELECT data FROM docs WHERE id IN (" + ",".join("?" for _ in needed_ids) + ")", needed_ids
+    ):
+        item = json.loads(row["data"])
+        if item["type"] in FORMAL:
+            docs_by_id[item["id"]] = item
+
+    branch = git_value(project_root, "branch", "--show-current") if (project_root / ".git").exists() else ""
+    affected_memories = {}
+    dep_updates = []
+    checked = 0
+    protected_skipped = []
+
+    for dep in deps:
+        mem = docs_by_id.get(dep["memory_id"])
+        if not mem or mem["revision"] != dep["revision"]:
+            continue
+        if mem["status"] in {"superseded", "deprecated", "conflicted"}:
+            continue
+        checked += 1
+        rel = dep["file_path"]
+        fp = project_root / rel
+        new_dep_status = dep["status"]
+        reason = "source_missing" if new_dep_status == "missing" else "source_changed"
+        if not fp.is_file() or not fp.resolve().is_relative_to(project_root):
+            new_dep_status = "missing"
+            reason = "source_missing"
+        elif dep["git_branch"] != branch:
+            new_dep_status = "changed"
+            reason = "branch_changed"
+        elif new_dep_status == "valid":
+            st = fp.stat()
+            mtime = _format_mtime(st)
+            lightweight = _is_lightweight_doc(fp, st.st_size)
+            if lightweight or (verify_binary and target):
+                cur_sha = file_sha256(fp)
+                if dep["sha256"] and cur_sha != dep["sha256"]:
+                    new_dep_status = "changed"
+                    reason = "source_changed"
+            else:
+                if dep["size_bytes"] != st.st_size or dep["mtime"] != mtime:
+                    new_dep_status = "changed"
+                    reason = "source_changed"
+
+        if new_dep_status != "valid":
+            dep_updates.append((new_dep_status, dep["memory_id"], dep["revision"], rel))
+            # P0-03: Only permanent_spec is protected from code-change invalidation;
+            # technical facts (even if provenance=='user_confirmed') must still be re-verified!
+            if memory._approved_rule(mem):
+                protected_skipped.append({"memory_id": mem["id"], "file_path": rel, "reason": reason})
+                continue
+            target_validity = "source_missing" if new_dep_status == "missing" else "source_changed"
+            entry = affected_memories.setdefault(mem["id"], {"memory": mem, "validity": target_validity, "files": []})
+            entry["files"].append(rel)
+            if target_validity == "source_missing":
+                entry["validity"] = "source_missing"
+
+    if apply and dep_updates:
+        changed_by_key = {(mid, rev, path): status for status, mid, rev, path in dep_updates}
+        updates = []
+        for dep in deps:
+            key = (dep["memory_id"], dep["revision"], dep["file_path"])
+            if key not in changed_by_key:
+                continue
+            updates.append((*key, dep["sha256"], dep["size_bytes"], dep["mtime"], dep["stat_only"],
+                            dep["git_branch"], dep["git_commit"], changed_by_key[key], dep["recorded_at"]))
+        if affected_memories:
+            memory._mark_stale(affected_memories, dependency_updates=updates)
+        else:
+            write_dependency_snapshots(memory, updates)
+
+    return {
+        "checked_dependencies": checked,
+        "affected_memories": [
+            {"memory_id": mid, "knowledge_key": info["memory"].get("knowledge_key", ""),
+             "validity": info["validity"], "files": info["files"]}
+            for mid, info in affected_memories.items()
+        ],
+        "protected_permanent_specs": protected_skipped,
+        "applied": bool(apply),
+    }

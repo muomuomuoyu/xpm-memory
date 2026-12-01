@@ -16,8 +16,9 @@ ALIASES = (
     ("database", "数据库", "sql", "sqlite"),
 )
 ARCHIVED = {"superseded", "deprecated", "conflicted"}
+STALE_VALIDITIES = ("superseded", "deprecated", "conflicted", "source_changed", "source_missing", "review_required", "historical")
 KNOWLEDGE = ("chapter", "decision", "failure")
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 
 
 def terms(text):
@@ -117,23 +118,27 @@ class Index:
             self.aliases = (*ALIASES, *json.loads(glossary.read_text(encoding="utf-8")))
         profiles_file = self.root / ".memory" / "PROFILES.json"
         self.profiles = json.loads(profiles_file.read_text(encoding="utf-8")) if profiles_file.is_file() else {}
+        previous = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if previous not in (0, 1, 2, 3, INDEX_VERSION):
+            raise Error("索引版本需要升级，请重建")
+        if previous != INDEX_VERSION:
+            with transaction(self.db):
+                self.db.execute("DROP TABLE IF EXISTS docs")
+                self.db.execute("DROP TABLE IF EXISTS fts")
+                self.db.execute("DROP TABLE IF EXISTS info")
+                self.db.execute(f"PRAGMA user_version = {INDEX_VERSION}")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS docs (
                 id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, data TEXT NOT NULL,
                 title TEXT NOT NULL, category TEXT NOT NULL, type TEXT NOT NULL,
-                status TEXT NOT NULL, scope TEXT NOT NULL, hash TEXT NOT NULL, tokens TEXT NOT NULL
+                status TEXT NOT NULL, scope TEXT NOT NULL, hash TEXT NOT NULL, tokens TEXT NOT NULL,
+                knowledge_key TEXT NOT NULL DEFAULT '', validity TEXT NOT NULL DEFAULT 'unverified'
             );
             CREATE INDEX IF NOT EXISTS docs_subject ON docs(category, type, scope, hash);
             CREATE INDEX IF NOT EXISTS docs_hash ON docs(hash);
+            CREATE INDEX IF NOT EXISTS docs_key ON docs(knowledge_key, scope, status);
             CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT);
         """)
-        previous = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if previous not in (0, 1, 2, INDEX_VERSION):
-            raise Error("索引版本需要升级，请重建")
-        if previous != INDEX_VERSION:
-            with transaction(self.db):
-                self.db.execute("DELETE FROM info")
-                self.db.execute(f"PRAGMA user_version = {INDEX_VERSION}")
         self.fts = False
         if not fallback:
             try:
@@ -159,20 +164,31 @@ class Index:
 
     def upsert(self, path, record):
         relative = Path(path).as_posix()
+        knowledge_key = record.get("knowledge_key", "")
+        validity = record.get("validity") or (
+            "superseded" if record["status"] == "superseded" else
+            "deprecated" if record["status"] == "deprecated" else
+            "conflicted" if record["status"] == "conflicted" else
+            "review_required" if record["status"] == "review_required" else
+            "valid" if record["status"] in {"verified", "user_approved"} else
+            "unverified"
+        )
         title = " ".join(terms(record["title"] + " " + " ".join(record["aliases"])))
         labels = " ".join(terms(" ".join([
-            record["category"], record["scope"], record.get("provenance", ""),
+            record["category"], record["scope"], record.get("provenance", ""), knowledge_key,
             *record["tags"], *record["keywords"], *record["entities"],
             *record["affected_assets"], *record["affected_files"], *record.get("applicable_to", []),
         ])))
         body = " ".join(terms(record["summary"] + " " + record["body"]))
         data = {key: val for key, val in record.items() if key != "body"}
         existing = self.db.execute("SELECT rowid FROM docs WHERE id=?", (record["id"],)).fetchone()
-        rowid = self.db.execute("""INSERT INTO docs VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        rowid = self.db.execute("""INSERT INTO docs VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
             path=excluded.path,data=excluded.data,title=excluded.title,category=excluded.category,type=excluded.type,
-            status=excluded.status,scope=excluded.scope,hash=excluded.hash,tokens=excluded.tokens RETURNING rowid""",
+            status=excluded.status,scope=excluded.scope,hash=excluded.hash,tokens=excluded.tokens,
+            knowledge_key=excluded.knowledge_key,validity=excluded.validity RETURNING rowid""",
             (record["id"], relative, json_text(data), fold_accents(record["title"]), record["category"], record["type"],
-             record["status"], record["scope"], record["content_hash"], " " + " ".join([title, labels, body]) + " ")).fetchone()[0]
+             record["status"], record["scope"], record["content_hash"], " " + " ".join([title, labels, body]) + " ",
+             knowledge_key, validity)).fetchone()[0]
         if self.fts:
             if existing:
                 self.db.execute("DELETE FROM fts WHERE rowid=?", (rowid,))
@@ -226,7 +242,7 @@ class Index:
 
     def search(self, query, *, limit=8, category=None, scope=None, history=False,
                failures=False, skip=None, branch="", base="", candidates=20, strict=False,
-               provenance=None):
+               provenance=None, include_unverified=True):
         tokens = query_terms(query or "", self.aliases)
         has_filter = bool((scope and scope not in {"all", "project"}) or category or provenance)
         if not tokens and not has_filter:
@@ -251,7 +267,10 @@ class Index:
             filters.append("d.type IN (" + ",".join("?" for _ in types) + ")")
             params.extend(types)
         if not history:
-            filters.append("d.status NOT IN ('superseded','deprecated','conflicted')")
+            filters.append("d.status NOT IN ('superseded','deprecated','conflicted','review_required')")
+            filters.append("d.validity NOT IN ('superseded','deprecated','conflicted','source_changed','source_missing','review_required','historical')")
+            if not include_unverified:
+                filters.append("d.status IN ('verified','user_approved') AND d.validity='valid'")
         if strict:
             filters.append("COALESCE(json_extract(d.data,'$.git_branch'),'') IN ('',?)")
             filters.append("COALESCE(json_extract(d.data,'$.git_base_commit'),'') IN ('',?)")
@@ -333,7 +352,7 @@ class Index:
             if not reasons:
                 reasons.append("全文词项")
             score += 4 * title_matches + 2 * summary_matches + 3 * tags + 2 * matches + min(20, abs(row["rank"]))
-            score += {"user_approved": 9, "verified": 6, "draft": -4}.get(item["status"], 0)
+            score += {"user_approved": 9, "verified": 6, "unverified": -1, "draft": -4}.get(item["status"], 0)
             score += {
                 "permanent_spec": 7, "user_confirmed": 6, "technical_verified": 4,
                 "historical_measurement": 1, "sample_parameter": 0, "ai_inferred": -2,
@@ -348,9 +367,13 @@ class Index:
                 score += 4
             if scope and item["scope"] == scope != "project":
                 score += 3
+            validity = item.get("validity") or row["validity"]
             results.append({key: item.get(key, "") for key in
-                ("id", "title", "summary", "tags", "status", "verification", "revision", "type", "category", "provenance")}
-                | {"score": round(score, 2), "path": row["path"], "reason": reasons, "section": "摘要与相关小节",
+                ("id", "title", "summary", "tags", "status", "verification", "revision", "type", "category",
+                 "provenance", "knowledge_key", "identity_state")}
+                | {"validity": validity,
+                   "verified": item["status"] in {"verified", "user_approved"} and validity == "valid",
+                   "score": round(score, 2), "path": row["path"], "reason": reasons, "section": "摘要与相关小节",
                    "_hash": row["hash"]})
         selected = []
         hashes = set()
@@ -379,6 +402,16 @@ class Index:
         rows = list(self.db.execute(f"""SELECT d.data FROM docs d WHERE {relevant}
             AND (d.hash=? OR d.title IN ({','.join('?' for _ in titles)}))""",
             (*params, record["content_hash"], *titles)))
+        knowledge_key = record.get("knowledge_key", "")
+        if knowledge_key:
+            # Cross-category conflict check: changing title/category/aliases cannot bypass same knowledge_key
+            rows += self.db.execute(
+                """SELECT d.data FROM docs d WHERE d.knowledge_key=?
+                   AND d.status NOT IN ('deprecated','superseded','conflicted')
+                   AND d.validity NOT IN ('deprecated','superseded','conflicted','historical')
+                   AND d.id<>?""",
+                (knowledge_key, record["id"]),
+            ).fetchall()
         if record["type"] in KNOWLEDGE:
             keywords = query_terms(record["title"] + " " + record["summary"], ())
             if self.fts and keywords:
@@ -389,15 +422,25 @@ class Index:
                 rows += self.db.execute(f"SELECT d.data FROM docs d WHERE {relevant}", params).fetchall()
         results = []
         seen = set()
+        supersedes = set(record.get("supersedes", []))
+        rec_branch = record.get("git_branch", "")
+        rec_scope = record.get("scope", "project")
         for row in rows:
             item = json.loads(row["data"])
-            if item["id"] in seen:
+            if item["id"] in seen or item["id"] in supersedes:
                 continue
             seen.add(item["id"])
+            item_key = item.get("knowledge_key", "")
+            key_match = bool(knowledge_key and item_key == knowledge_key and (
+                item.get("scope", "project") == rec_scope or item.get("scope", "project") == "project" or rec_scope == "project"
+            ) and (
+                not rec_branch or not item.get("git_branch", "") or item.get("git_branch", "") == rec_branch
+            ))
             exact = item["content_hash"] == record["content_hash"]
-            topic = norm(item["title"]) in titles or title in {norm(value) for value in item["aliases"]}
+            topic = key_match or norm(item["title"]) in titles or title in {norm(value) for value in item["aliases"]}
             score = similarity(item["title"] + " " + item["summary"], record["title"] + " " + record["summary"])
             if exact or topic or score >= .58:
                 results.append({"id": item["id"], "title": item["title"], "revision": item["revision"],
+                                "knowledge_key": item_key, "key_match": key_match,
                                 "exact": exact, "topic": topic, "similarity": round(score, 3)})
-        return sorted(results, key=lambda item: (not item["exact"], not item["topic"], -item["similarity"]))[:20]
+        return sorted(results, key=lambda item: (not item["exact"], not item["key_match"], not item["topic"], -item["similarity"]))[:20]

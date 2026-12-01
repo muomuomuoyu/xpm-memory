@@ -2,9 +2,11 @@
 
 [中文说明 (README.zh-CN.md)](README.zh-CN.md)
 
-**XPM** is an **Alpha-stage** (`v0.1.0`), lightweight, local-first, zero-dependency Python system for persistent cross-AI project memory, task handoff, resource locking, and low-token context governance.
+**XPM** is an **Alpha-stage** (`v0.2.0-alpha`), lightweight, local-first, zero-dependency Python system for persistent cross-AI project memory, task handoff, resource locking, knowledge integrity, deterministic verification, and low-token context governance.
 
 It stores formal knowledge (`chapter`, `decision`, `failure`) and session logs as structured Markdown in an isolated Git worktree (`.memory/`), indexed by a rebuildable SQLite FTS5 database (`index.sqlite3`) and a transactional runtime ledger (`state.sqlite3`).
+
+> **Unpublished integrated candidate (0.2.0a1).** The runtime code is unchanged from the takeover version. All 52 tests passed locally on Linux with the published v0.1.0 migration fixture and the added fictional-demo regression test; the preceding takeover package also passed 51 tests on Windows (operator report). See [integration review](docs/reports/INTEGRATION_REVIEW.md) and [operator workflow](docs/INTEGRITY_TAKEOVER.md). Previous v0.1.0 reports are historical, not certification of this candidate.
 
 ## Key Features
 
@@ -66,8 +68,8 @@ See [docs/platforms.md](docs/platforms.md) and [docs/architecture.md](docs/archi
 
 ## Observed Performance & Context Reduction (Alpha)
 
-- **Context Reduction (`tests/context_comparison.py`)**: In a deterministic local payload replay (8 synthetic records, 3 turns + 1 compaction, 3 critical constraints), XPM (`xpm_governed`) emitted **407** estimated tokens vs. **3,236** for traditional full-memory loading (**87.42% reduction**), with `1.000` constraint retention and `1.000` retrieval recall. *Scope note: token counts are heuristic estimates (`xpm.search.weight`), not live model API billing (`model_measurements: null`).*
-- **Search & Memory (`tests/benchmark.py --size 1000`)**: Across 1,000 synthetic records in an isolated SQLite FTS5 + Git worktree, hybrid search median latency is **2.03 ms** (P95 **2.43 ms**), context assembly is **2.90 ms**, and peak Python search allocation (`tracemalloc`) is **68.5 KiB**.
+- **Context Reduction (`tests/context_comparison.py`)**: In a deterministic local payload replay (8 synthetic records, 3 turns + 1 compaction, 3 critical constraints), XPM (`xpm_governed`) emitted **453** estimated tokens vs. **3,236** for traditional full-memory loading (**86.0% reduction**), with `1.000` constraint retention and `1.000` retrieval recall. *Scope note: token counts are heuristic estimates (`xpm.search.weight`), not live model API billing (`model_measurements: null`).*
+- **Search & Memory (`tests/benchmark.py --size 1000`)**: Across 1,000 synthetic records in an isolated SQLite FTS5 + Git worktree, hybrid search median latency is **5.74 ms** (P95 **6.13 ms**), context assembly is **6.64 ms**, and peak Python search allocation (`tracemalloc`) is **80.2 KiB** in the Linux takeover audit candidate. This synthetic text benchmark is not a full dependency-heavy workload.
 
 ## Documentation
 

@@ -10,6 +10,7 @@ from .search import INDEX_VERSION, clip
 from .storage import (Error, TASK_STATES, file_hash, git, git_value, identifier, json_text,
                       new_record, now, process_lock, reject_sensitive, resource_key, safe_text,
                       serialize, transaction, uid)
+from .verify import has_user_confirmation, list_evidence, setup_verification, task_required_files, verify_evidence_ids
 
 TERMINAL = {"completed", "failed", "cancelled"}
 RECOVERABLE = {"blocked", "paused", "interrupted", "awaiting_user"}
@@ -18,7 +19,7 @@ RECOVERABLE = {"blocked", "paused", "interrupted", "awaiting_user"}
 class Tasks:
     def setup_tasks(self):
         version = self.state.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2):
+        if version not in (0, 1, 2, 3):
             raise Error("运行状态数据库版本需要迁移")
         self.state.executescript("""
             CREATE TABLE IF NOT EXISTS tasks (
@@ -65,6 +66,7 @@ class Tasks:
                     self.state.execute(f"ALTER TABLE events ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
         setup(self.state)
         setup_registry(self.state)
+        setup_verification(self.state)
         columns = {"turn_status": "registered", "verification_status": "not_tested",
                    "visual_acceptance_status": "not_reviewed", "user_acceptance_status": "pending",
                    "artifact_status": "unknown"}
@@ -79,8 +81,8 @@ class Tasks:
                             WHEN memory_status='saved' THEN 'completed'
                             WHEN status IN ('interrupted','cancelled','failed') THEN status
                             WHEN retrieval IS NOT NULL THEN 'retrieved' ELSE 'registered' END""")
-        if version < 2:
-            self.state.execute("PRAGMA user_version = 2")
+        if version < 3:
+            self.state.execute("PRAGMA user_version = 3")
 
     def task(self, task):
         row = self.state.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
@@ -100,6 +102,7 @@ class Tasks:
 
     def begin(self, goal, *, agent="manual", session=None, turn=None, cwd=None, instance=None, pid=None,
               parent=None, category=None, budget=800, execute_search=True, original=None, request_source=None):
+        self._ensure_readable()
         if not isinstance(goal, str) or not goal.strip():
             raise Error("任务目标不能为空")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", agent):
@@ -478,6 +481,29 @@ class Tasks:
                        "artifact_status": {"unchanged","modified","unsaved","saved","checkpointed","missing","conflicted","unknown"}}
             if any(states[key] not in values for key, values in choices.items()):
                 raise Error("验收或资产状态不在定义范围内")
+            required_files = []
+            if (states["visual_acceptance_status"] == "accepted" or states["user_acceptance_status"] == "approved"
+                    or states["verification_status"] in {"passed", "partially_verified"}):
+                required_files = task_required_files(self, task, data.get("affected_files", []))
+            if states["visual_acceptance_status"] == "accepted" and not has_user_confirmation(
+                self, "task_visual", task, kind="visual_accepted", required_files=required_files
+            ):
+                raise Error("视觉验收通过须由可信用户确认记录背书，禁止 Agent 自报通过")
+            if states["user_acceptance_status"] == "approved" and not has_user_confirmation(
+                self, "task_user", task, kind="user_approved", required_files=required_files
+            ):
+                raise Error("用户验收通过须由可信用户确认记录背书，禁止 Agent 自报通过")
+            verified_ev_ids = []
+            if states["verification_status"] in {"passed", "partially_verified"}:
+                candidate_ids = data.get("evidence_ids")
+                if candidate_ids is None:
+                    task_evs = [ev["evidence_id"] for ev in list_evidence(self, task_id=task)
+                                if ev["outcome"] == "passed" and not ev["simulated"] and not ev["invalidated"]]
+                    candidate_ids = task_evs[:1]
+                verified_rows = verify_evidence_ids(self, Path(state["cwd"]), candidate_ids, task_id=task,
+                                                    required_files=required_files,
+                                                    full_task_acceptance=states["verification_status"] == "passed")
+                verified_ev_ids = [ev["evidence_id"] for ev in verified_rows]
             facts = {
                 "任务摘要": state["goal"], "实际工作": data.get("executed", summary),
                 "原始要求索引": [{key: row[key] for key in ("task", "revision", "request_hash", "source", "complete")}
@@ -486,7 +512,8 @@ class Tasks:
                 "验证结果": data.get("tests", "未验证"), "错误": data.get("failures", []),
                 "未完成": data.get("remaining", []), "继续位置": data.get("next_step", ""),
                 "最后检查点": (self.last_checkpoint(task) or {}).get("id", ""),
-                "资源占用": self.locks(task), "检索": state["retrieval"], "任务及验收状态": {"task_status": status, **states},
+                "资源占用": self.locks(task), "检索": state["retrieval"],
+                "任务及验收状态": {"task_status": status, **states, "evidence_ids": verified_ev_ids},
             }
             if data.get("body"):
                 facts["补充说明"] = data["body"]
@@ -496,7 +523,9 @@ class Tasks:
             default_cat = next(iter(self.categories))
             record = new_record({
                 "category": data.get("category") or default_cat,
-                **data, "type": "session", "status": "unverified", "body": "\n\n".join(
+                **data, "type": "session", "status": "unverified", "validity": "unverified",
+                "evidence_ids": verified_ev_ids,
+                "body": "\n\n".join(
                     f"## {key}\n\n{value if isinstance(value, str) else json_text(value)}" for key, value in facts.items()),
                 "task_id": task, "author_agent": state["agent"], "git_branch": state["branch"],
                 "git_base_commit": state["base_commit"], "session_id": state["session"], "turn_id": state["turn"],

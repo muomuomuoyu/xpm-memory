@@ -27,9 +27,8 @@ DEMO_RECORDS = [
         "tags": ["gateway", "ratelimit", "token-bucket"],
         "aliases": ["edge limiter", "burst limit"],
         "source_refs": ["docs/rate-limiter.md"],
-        "provenance": "user_confirmed",
-        "status": "user_approved",
-        "verification": {"technical": "passed", "user": "approved"},
+        "provenance": "sample_parameter",
+        "status": "unverified",
     },
     {
         "title": "Singleflight Cache Coalescing Architecture",
@@ -43,9 +42,8 @@ DEMO_RECORDS = [
         "tags": ["cache", "singleflight", "architecture"],
         "aliases": ["request coalescing"],
         "source_refs": ["README.md"],
-        "provenance": "technical_verified",
-        "status": "verified",
-        "verification": {"technical": "passed"},
+        "provenance": "ai_inferred",
+        "status": "unverified",
     },
     {
         "title": "Unbounded Cache Miss Fan-Out Incident",
@@ -58,9 +56,8 @@ DEMO_RECORDS = [
         ),
         "tags": ["cache", "stampede", "incident"],
         "source_refs": ["README.md"],
-        "provenance": "historical_measurement",
-        "status": "verified",
-        "verification": {"technical": "passed"},
+        "provenance": "ai_inferred",
+        "status": "unverified",
     },
 ]
 
@@ -75,9 +72,9 @@ def seed_demo(project_dir: Path, memory_dir: Path, runtime_dir: Path) -> dict:
     created = []
     with Memory(memory_dir) as memory:
         for item in DEMO_RECORDS:
-            created.append(memory.add(item)["id"])
+            created.append(memory.add(item, project_root=project_dir)["id"])
         sources = check_referenced_sources(memory, project_dir, apply=True)
-        hits = memory.search("rate limiter")
+        hits = memory.search("rate limiter", project_root=project_dir)
     return {"memory": str(memory_dir), "records": created, "sources": sources, "top_hit": hits[0]["title"] if hits else None}
 
 

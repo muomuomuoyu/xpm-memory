@@ -7,6 +7,8 @@ import unittest
 from xpm.cli import main as cli_main
 from xpm.core import Error, Memory
 from xpm.install import initialize, link
+from xpm.operator import enroll_operator
+from xpm.verify import record_user_confirmation
 from xpm.registry import (
     check_referenced_sources,
     link_source_memory,
@@ -31,17 +33,22 @@ class XpmFixesTests(unittest.TestCase):
         self.addCleanup(self.memory.close)
 
     def test_prefix_batch_read_category_filter_and_finish_flags(self):
+        secret = "local test fixture authorization"
+        enroll_operator(self.memory, secret)
+        source = self.project / "StarlightApp" / "AGENTS.md"
+        source.parent.mkdir()
+        source.write_text("Preserve burst ceiling and refill rate.", encoding="utf-8")
         m1 = self.memory.add({
             "title": "Gateway Rate Limiter Master Spec",
             "summary": "Core API gateway token bucket specification",
             "body": "Body 1: Preserve burst ceiling and refill rate.",
             "category": "01_architecture",
             "provenance": "user_confirmed",
-            "status": "user_approved",
-            "verification": {"user": "approved"},
             "source_refs": ["StarlightApp/AGENTS.md"],
             "tags": ["gateway", "architecture"],
-        })
+        }, project_root=self.project)
+        record_user_confirmation(self.memory, "memory_user", m1["id"], kind="user_approved", operator_passphrase=secret)
+        m1 = self.memory.update(m1["id"], m1["revision"], {"status": "user_approved", "verification": {"user": "approved"}}, project_root=self.project)
         m2 = self.memory.add({
             "title": "017 Cache Stampede Regression",
             "type": "failure",
@@ -53,30 +60,31 @@ class XpmFixesTests(unittest.TestCase):
         })
 
         # Empty query with --category and --task should list cleanly without unrecognized --task error
-        task = self.memory.begin("Gateway architecture review", agent="antigravity", session="ag-fix-1")
+        task = self.memory.begin("Gateway architecture review", agent="antigravity", session="ag-fix-1", cwd=self.project)
         sbuf = io.StringIO()
         with redirect_stdout(sbuf):
-            code = cli_main(["--memory", str(self.repo), "--json", "search", "--category", "01_architecture", "--task", task["id"]])
+            code = cli_main(["--memory", str(self.repo), "--project", str(self.project), "--json", "search", "--category", "01_architecture", "--task", task["id"]])
         self.assertEqual(0, code)
         self.assertIn("Gateway Rate Limiter Master Spec", sbuf.getvalue())
 
         fbuf = io.StringIO()
         with redirect_stdout(fbuf):
-            code = cli_main(["--memory", str(self.repo), "--json", "failures", "--category", "01_architecture", "--task", task["id"]])
+            code = cli_main(["--memory", str(self.repo), "--project", str(self.project), "--json", "failures", "--category", "01_architecture", "--task", task["id"]])
         self.assertEqual(0, code)
         self.assertIn("017 Cache Stampede Regression", fbuf.getvalue())
 
         # Prefix update should keep full UUID
         ubuf = io.StringIO()
         with redirect_stdout(ubuf):
-            code = cli_main(["--memory", str(self.repo), "--json", "update", m1["id"][:8], "--revision", "1", "--data", '{"summary": "Updated summary"}'])
+            code = cli_main(["--memory", str(self.repo), "--project", str(self.project), "--json", "update", m1["id"][:8], "--revision", str(m1["revision"]), "--data", '{"summary": "Updated summary"}'])
         self.assertEqual(0, code)
-        self.assertEqual(2, self.memory.read(m1["id"])["revision"])
+        self.assertEqual(m1["revision"] + 1, self.memory.read(m1["id"])["revision"])
+        self.assertFalse(self.memory.read(m1["id"])["user_confirmed"])
 
         # Batch prefix read (human mode must preserve body!)
         hbuf = io.StringIO()
         with redirect_stdout(hbuf):
-            code = cli_main(["--memory", str(self.repo), "read", m1["id"][:8], m2["id"][:8], "--task", task["id"]])
+            code = cli_main(["--memory", str(self.repo), "--project", str(self.project), "read", m1["id"][:8], m2["id"][:8], "--task", task["id"]])
         self.assertEqual(0, code)
         self.assertIn("Body 1:", hbuf.getvalue())
         self.assertIn("Body 2:", hbuf.getvalue())
@@ -89,7 +97,7 @@ class XpmFixesTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             code = cli_main([
-                "--memory", str(self.repo), "--json", "finish", task["id"],
+                "--memory", str(self.repo), "--project", str(self.project), "--json", "finish", task["id"],
                 "--status", "done", "--summary", "Completed gateway read-only review", "--tags", "gateway,review",
             ])
         self.assertEqual(0, code)
@@ -100,7 +108,7 @@ class XpmFixesTests(unittest.TestCase):
         # Invalid JSON gives PowerShell hint
         err = io.StringIO()
         with redirect_stderr(err):
-            code = cli_main(["--memory", str(self.repo), "finish", task["id"], "--data", "{bad}"])
+            code = cli_main(["--memory", str(self.repo), "--project", str(self.project), "finish", task["id"], "--data", "{bad}"])
         self.assertEqual(2, code)
         self.assertIn("PowerShell", err.getvalue())
 
