@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-02
+
+- First stable release for core project memory and CLI use. Live Codex CLI acceptance covers Windows, including resource conflicts, opt-out, compaction recovery and interruption.
+- Upgrade legacy source registries and formal provenance labels while keeping archived sessions and Git receipts intact. Legacy labels carry no independent verification evidence.
+- Preserve an archived turn’s checkpoint and receipt when Codex compacts the conversation between turns.
+- Declare the license as an SPDX expression and include the license and notice in the Wheel.
+
 ## [0.2.0a2] - 2026-12-02 (Alpha pre-release)
 
 - Honor explicit memory-persistence opt-out before opening the store, including later events without prompts and delayed event replay. Track only opaque consent identities outside project memory.

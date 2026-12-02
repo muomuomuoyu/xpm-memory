@@ -7,7 +7,7 @@
 
 ## Implementation Status
 
-For the unpublished takeover candidate, **Verified** denotes relevant local tests, not independent live-client or all-platform certification. See [current audit](INTEGRITY_TAKEOVER.md).
+**Verified** denotes automated coverage unless the row specifies a live-client test. Live-client coverage lists the tested host and integration.
 
 | Feature / Component | Status | Verification Evidence / Limitations |
 |---|---|---|
@@ -27,7 +27,7 @@ For the unpublished takeover candidate, **Verified** denotes relevant local test
 | Unity / Blender / Maven / JS Adapters | **Simulated Stubs Only** | `SimulatedValidator` stubs only; real client runtime adapters planned; simulated evidence cannot promote |
 | Manual / Generic AI CLI (`tools/project_memory.py`) | **Verified** | Full task, search, claim, handoff, and receipt lifecycle |
 | Codex CLI 11-event Hook dispatcher (simulated) | **Verified (Simulated)** | Tested in `test_xpm.py`, `test_recovery.py`, `test_governor.py` |
-| Codex CLI native `hooks/list` & live enforcement | **Experimental / Pending Native Trust** | `codex app-server` discovers 11 hooks; live `ENFORCED` session requires user `/hooks` trust |
+| Codex CLI native `hooks/list` & live enforcement | **Verified on Windows** | Codex CLI 0.153.4 with project hooks trusted by the user. Live checks covered task registration, tool events, persistence opt-out, lock denial, archive receipts, manual compaction recovery and interrupt checkpoints. |
 | Codex Desktop Hook UI | **Experimental** | Config generated; Desktop client review/trigger unverified |
 | Google Antigravity Hook Adapter (`xpm/agy_hook.py`) | **Verified (Unit) / Experimental (Live App)** | Adapter & opt-out tested in `test_xpm_fixes.py`; live IDE session E2E unverified |
 | DeepSeek Harness (DSH) | **CLI Verified / No Native Hooks** | Works via terminal CLI (`--agent dsh`); no native workspace hook interface observed |

@@ -165,7 +165,7 @@ class Index:
         if path.is_symlink() or (not checked_parent and not path.resolve().is_relative_to(self.root)):
             raise Error("记忆文件不存在或不在工作区内")
         record = deserialize(path.read_text(encoding="utf-8"))
-        validate_record(record, self.categories)
+        validate_record(record, self.categories, allow_v1_provenance=True)
         if path.stem != record["id"]:
             raise Error(f"文件名与记忆 ID 不符 {path.name}")
         return record

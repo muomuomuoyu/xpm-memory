@@ -276,7 +276,15 @@ def new_record(data, *, memory_id=None, old=None):
     }
 
 
-def validate_record(record, categories):
+V1_PROVENANCE_ALIASES = {
+    "teacher_explicit": "",
+    "official_material": "",
+    "unverified_guess": "ai_inferred",
+    "ai_explanation": "ai_inferred",
+}
+
+
+def validate_record(record, categories, *, allow_v1_provenance=False):
     reject_sensitive(record)
     if record.get("schema_version") not in (1, 2) or not identifier(record.get("id")):
         raise Error("无效记忆 ID 或数据结构版本")
@@ -287,7 +295,8 @@ def validate_record(record, categories):
            for k in ("title", "summary", "body", "revision", *STRINGS)):
         raise Error("记忆元数据类型无效")
     provenance = record.get("provenance", "")
-    if provenance and provenance not in PROVENANCE_TYPES:
+    legacy = allow_v1_provenance and record["schema_version"] == 1 and provenance in V1_PROVENANCE_ALIASES
+    if provenance and provenance not in PROVENANCE_TYPES and not legacy:
         raise Error(f"无效的知识来源属性: {provenance}")
     knowledge_key = record.get("knowledge_key", "")
     if knowledge_key:

@@ -4,7 +4,7 @@ XPM is designed to work across multiple AI coding assistants while keeping one s
 
 | Platform | Integration Mechanism | Current Status | Notes |
 |---|---|---|---|
-| **Codex CLI** | `.codex/hooks.json` (11 events) + `AGENTS.md` | **Verified (Hooks & Simulated)** / **Pending Native Trust** | `codex app-server` discovers all 11 project hooks; run `/hooks` in Codex CLI to trust |
+| **Codex CLI** | `.codex/hooks.json` (11 events) + `AGENTS.md` | **Live CLI verified on Windows** | Review and trust each project's hooks with `/hooks`. See [the verified scope](FEATURE_MATRIX.md). |
 | **Codex Desktop** | `.codex/hooks.json` | **Experimental** | Config generated; Desktop client hook review/trigger not yet verified on live app |
 | **Google Antigravity** | `xpm/agy_hook.py` (`PreInvocation`, `SessionStart`, `Stop`) + `AGENTS.md` | **Verified (Adapter Unit Tests)** / **Pending Live App E2E** | Supports opt-out phrases (`do not write ... memory`); live IDE session E2E pending |
 | **DeepSeek Harness (DSH)** | `AGENTS.md` + `tools/project_memory.py --agent dsh` | **Verified (CLI)** / **No Native Hooks** | No native workspace hook interface observed; invoke CLI via terminal |

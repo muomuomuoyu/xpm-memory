@@ -16,6 +16,7 @@ from .persistence import suppressed
 from .registry import check_dependencies
 from .search import clip, weight
 from .storage import Error, atomic, json_text, now, process_lock, safe_text, transaction, uid
+from .tasks import TERMINAL
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact",
           "Stop", "Interrupt", "SessionEnd", "SubagentStart", "SubagentStop")
@@ -338,7 +339,10 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
                     (bool(event_id) and last.get("event_id") == event_id) or
                     (not event_id and last.get("phase") == "pre" and time.time() - last["at"] < 90)):
                 return {}
-            memory.checkpoint(state["id"], {"trigger": "pre-compact", "needs_review": True})
+            with process_lock(memory.runtime / "lifecycle.lock"):
+                current = memory.task(state["id"])
+                if current["status"] not in TERMINAL and current["memory_status"] != "saved" and not memory.receipt(current["id"]):
+                    memory.checkpoint(current["id"], {"trigger": "pre-compact", "needs_review": True})
             _save_compaction(memory, session, {"generation": uid(), "task": state["id"], "turn": turn,
                                                "event_id": event_id, "phase": "pre", "at": time.time()}, key)
         return {}
