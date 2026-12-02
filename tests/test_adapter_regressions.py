@@ -228,13 +228,14 @@ class AdapterRegressions(unittest.TestCase):
                                 "body": "Inspect the beam settings", "source_refs": ["beam.txt"]},
                                project_root=self.project)
         fields = {"workspacePaths": [str(self.project)], "cwd": str(unrelated)}
+        canonical_project = self.project.resolve()
         self.ag("PreInvocation", "native", "Beam calibration", **fields)
         state = self.memory.active("ag")[0]
-        self.assertEqual(str(self.project), state["cwd"])
+        self.assertEqual(str(canonical_project), state["cwd"])
         self.memory.state.execute("UPDATE tasks SET cwd=? WHERE id=?", (str(unrelated), state["id"]))
         with patch.object(self.memory, "refresh_loaded", wraps=self.memory.refresh_loaded) as refresh:
             self.ag("PreInvocation", "native", "Beam calibration", **fields)
-            self.assertEqual(self.project, Path(refresh.call_args.args[1]))
+            self.assertEqual(canonical_project, Path(refresh.call_args.args[1]))
         self.assertEqual(item["revision"], self.memory.index.get(item["id"])[1]["revision"])
 
     def test_native_discovery_preserves_untrusted_project_warning(self):

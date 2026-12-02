@@ -107,7 +107,7 @@ class CoreAuditRegressions(unittest.TestCase):
         self.assertEqual(record["revision"], self.memory.read(record["id"], project_root=self.project)["revision"])
         begun = self.cli(self.base, "--project", str(nested), "begin", "Inspect the linked project")
         self.assertEqual(0, begun.returncode, begun.stderr)
-        self.assertEqual(str(self.project), json.loads(begun.stdout)["cwd"])
+        self.assertEqual(str(self.project.resolve()), json.loads(begun.stdout)["cwd"])
 
     def test_cached_project_relinked_elsewhere_is_no_longer_authoritative(self):
         record = self.verified_record()
