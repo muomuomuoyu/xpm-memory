@@ -2,11 +2,11 @@
 
 [English README (README.md)](README.md)
 
-**XPM (Cross-AI Project Memory)** 是一个处于 **Alpha 阶段**（`v0.2.0-alpha`）的轻量级、本地优先、零第三方 Python 依赖的跨 AI 项目记忆管理系统，提供持久化知识库、知识完整性与确定性验收门禁、任务交接、资源占用锁以及极低 Token 消耗的上下文治理能力。
+**XPM (Cross-AI Project Memory)** 是一个处于 **Alpha 阶段**（`v0.2.0a2`）的轻量级、本地优先、零第三方 Python 依赖的跨 AI 项目记忆管理系统，提供持久化知识库、知识完整性与确定性验收门禁、任务交接、资源占用锁以及极低 Token 消耗的上下文治理能力。
 
 系统将正式知识（`chapter`、`decision`、`failure`）与会话记录以结构化 Markdown 保存在独立的 Git Worktree（`.memory/`）中，配合可重建的 SQLite FTS5 索引（`index.sqlite3`）与事务型运行状态库（`state.sqlite3`）。
 
-> **未发布的整合候选版（0.2.0a1）**：运行时代码保持接管版不变；使用与正式 v0.1.0 标签匹配的迁移夹具，在 Linux 上通过 52 项测试（含新增演示项目回归测试）。此前接管包在用户 Windows 环境同样通过 51 项测试（用户提供的日志）。参阅[整合验收报告](docs/reports/INTEGRATION_REVIEW.md)与[操作者授权流程](docs/INTEGRITY_TAKEOVER.md)。原 v0.1.0 报告仅为历史资料，不构成本候选版验收证明。
+> **Alpha 更新（0.2.0a2）**修复禁写指令、跨轮登记、项目来源核验、约束恢复、并发索引与验证凭据问题。迁移回滚按原始字节恢复文件，保留 Windows 换行。真实客户端的验收状态见[功能矩阵](docs/FEATURE_MATRIX.md)，升级细节见[修复与升级说明](docs/REPAIR_NOTES_v0.2.0a2.md)。
 
 ## 核心特性
 
@@ -59,7 +59,7 @@ python tools/project_memory.py finish <任务ID> --status completed --summary "�
 | 平台 | 接入方式 | 当前状态 | 说明 |
 |---|---|---|---|
 | **通用 / 手动 CLI** | `python tools/project_memory.py` + `AGENTS.md` | **已验证** | 完整支持任务、检索、占用、交接与回执 |
-| **Codex CLI** | `.codex/hooks.json`（11 个事件）+ `codex install` | **Hook 与模拟已验证 / 原生信任待授权** | `codex app-server` 可发现全部 11 项；真实执行需在 CLI 中通过 `/hooks` 信任 |
+| **Codex CLI** | `.codex/hooks.json`（11 个事件）+ `codex install` | **适配器测试通过 / 原生验收待完成** | 可生成 11 项定义；未受信项目可能返回 0 个已启用钩子，`codex doctor` 会呈现观测到的信任警告 |
 | **Codex Desktop** | 项目级 `.codex/hooks.json` | **实验性** | 配置已生成，客户端内 Hook 审核与触发尚未实机验收 |
 | **Google Antigravity** | `xpm/agy_hook.py`（`PreInvocation`, `SessionStart`, `Stop`）+ `AGENTS.md` | **适配器单测已验证 / 实时会话待验收** | 适配器与 opt-out 已通过单元测试，实时 IDE 会话端到端待验收 |
 | **DeepSeek Harness (DSH)** | `AGENTS.md` + CLI（`--agent dsh`） | **CLI 已验证 / 无原生 Hooks** | 通过终端 CLI 协同工作，未发现原生工作区 Hook 接口 |
@@ -73,6 +73,7 @@ python tools/project_memory.py finish <任务ID> --status completed --summary "�
 
 ## 文档导航
 
+- [v0.2.0a2 修复与升级说明](docs/REPAIR_NOTES_v0.2.0a2.md)
 - [安装与卸载指南](docs/installation.md)
 - [使用手册与 CLI 参考](docs/usage.md)
 - [技术架构](docs/architecture.md) 与 [功能实现清单](docs/FEATURE_MATRIX.md)

@@ -4,16 +4,31 @@ from pathlib import Path
 import queue
 import subprocess
 import threading
+import tempfile
 
 from .storage import Error, safe_text
 from .install import hook_definition
 
 
 def hook_listing(project):
+    # Some clients report disabled project-local hooks only on stderr. Capture
+    # their bounded diagnostic tail without allowing a full stderr pipe to block.
+    with tempfile.TemporaryFile() as diagnostics:
+        result = _list(project, diagnostics)
+        size = diagnostics.seek(0, 2)
+        diagnostics.seek(max(0, size - 16384))
+        tail = diagnostics.read().decode("utf-8", errors="replace").casefold()
+        if "project is trusted" in tail or "as a trusted project" in tail:
+            result["warnings"].append("Codex 尚未信任此项目；项目级配置和 Hooks 已禁用。")
+        return result
+
+
+def _list(project, diagnostics):
     process = subprocess.Popen(["codex", "app-server", "--listen", "stdio://"],
                                cwd=project, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                               stderr=diagnostics, encoding="utf-8", errors="replace")
     incoming = queue.Queue()
+    warnings = []
     def read_lines():
         for line in process.stdout:
             incoming.put(line)
@@ -32,6 +47,14 @@ def hook_listing(project):
             if line is None:
                 raise Error("本机 Codex app-server 在返回 Hooks 状态前退出")
             result = json.loads(line)
+            if result.get("method") == "configWarning" and len(warnings) < 20:
+                params = result.get("params")
+                if isinstance(params, dict):
+                    fields = [safe_text(params[key])[:500] for key in ("summary", "details", "message")
+                              if isinstance(params.get(key), str) and params[key]]
+                    if fields:
+                        warnings.append(" ".join(fields))
+                continue
             if result.get("id") == request:
                 if "error" in result:
                     raise Error(safe_text(str(result["error"])))
@@ -46,7 +69,6 @@ def hook_listing(project):
         listing = response(2)
         hooks = []
         errors = []
-        warnings = []
         for item in listing.get("data", []):
             for hook in item.get("hooks", []):
                 event = hook.get("eventName", "")

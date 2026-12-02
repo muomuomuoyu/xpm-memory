@@ -106,6 +106,7 @@ def make_parser():
             sub.add_argument("--summary", help="实际工作摘要（至少 6 个字符）")
             sub.add_argument("--tags", help="逗号分隔标签，如 architecture,api")
             sub.add_argument("--tests", help="验证结果说明")
+            sub.add_argument("--failures", help="实际错误（逗号分隔；无错误时传空字符串）")
             sub.add_argument("--next-step", help="下一步建议")
             sub.add_argument("--remaining", help="未完成事项（逗号分隔）")
             sub.add_argument("--affected-files", help="受影响文件（逗号分隔）")
@@ -247,7 +248,7 @@ def payload(args):
                 data[field] = val
         if getattr(args, "next_step", None) is not None:
             data["next_step"] = args.next_step
-        for csv_field in ("tags", "remaining", "affected_files", "completed", "evidence_ids"):
+        for csv_field in ("tags", "remaining", "affected_files", "completed", "evidence_ids", "failures"):
             val = getattr(args, csv_field, None)
             if val is not None:
                 data[csv_field] = [item.strip() for item in val.split(",") if item.strip()]
@@ -264,14 +265,20 @@ def payload(args):
 
 
 def doctor(memory, project):
-    return memory.stats() | {"project": str(project), "git_worktrees": git_value(memory.root, "worktree", "list", "--porcelain"),
+    return memory.stats() | {"project": str(project) if project else None, "git_worktrees": git_value(memory.root, "worktree", "list", "--porcelain"),
             "branch": git_value(memory.root, "branch", "--show-current"), "git_head": git_value(memory.root, "rev-parse", "HEAD"),
-            "project_git": git_value(project, "rev-parse", "--show-toplevel") or None,
-            "project_common_dir": git_value(project, "rev-parse", "--path-format=absolute", "--git-common-dir") or None,
+            "project_git": (git_value(project, "rev-parse", "--show-toplevel") or None) if project else None,
+            "project_common_dir": (git_value(project, "rev-parse", "--path-format=absolute", "--git-common-dir") or None) if project else None,
             "sqlite": sqlite3.sqlite_version, "python": sys.version.split()[0], "pending": memory.pending.exists()}
 
 
 def codex_status(memory, project):
+    if project is None:
+        state = "RECOVERY" if memory.pending.exists() or memory.index is None else "DEGRADED"
+        return {"state": state, "project": None,
+                "native": {"hooks": [], "errors": [], "warnings": ["Project root is unconfirmed; specify --project"]},
+                "observed_native": [], "observed_stop_block": False, "observed_stop_archive": False,
+                "configured_events": [], "model_usage_source": "codex exec --json import"}
     try:
         native = hook_listing(project)
     except (Error, OSError, subprocess.SubprocessError) as exc:
@@ -350,12 +357,8 @@ def codex(memory, project, args):
     if action == "recover":
         return restore(memory, args)
     if action == "test":
-        import unittest
-        suite = unittest.defaultTestLoader.discover(str(memory.root / "tests"))
-        result = unittest.TextTestRunner(stream=sys.stderr).run(suite)
-        if not result.wasSuccessful():
-            raise Error("XPM 自动测试存在失败")
-        return {"tests": result.testsRun, "scope": "isolated fixtures"}
+        from .selftest import run_selftest
+        return run_selftest(stream=sys.stderr)
     if action == "maintenance":
         if not args.session:
             raise Error("维护模式需要 --session")
@@ -400,6 +403,14 @@ def run_claimed(memory, project, args, command):
 
 def execute(memory, project, args, command):
     name = args.action
+    project = memory._resolve_project_root(project)
+    needs_project = (name in {"begin", "run", "promote"}
+                     or name == "sources" and args.sources_action in {"check", "deps", "scan"}
+                     or name == "verify" and args.verify_action in {"run", "check"}
+                     or name == "migrate" and not args.project_root
+                     or name == "codex" and args.codex_action in {"install", "uninstall", "repair"})
+    if project is None and needs_project:
+        raise Error("无法确认项目目录。请从关联项目运行，或显式提供 --project <项目目录>")
     if name == "link":
         return link(args.path, memory.root, agents=not args.without_agents, shared=args.shared_git_config)
     if name == "doctor":
@@ -473,6 +484,8 @@ def execute(memory, project, args, command):
         rows = memory.effective_requests(args.task) if args.effective else [memory.request(args.task, args.revision)]
         return request_output(memory, args.task, rows, args.part)
     if name in {"checkpoint", "finish", "handoff"}:
+        if name == "handoff" and args.inspect and (args.file is not None or args.data is not None or args.stdin):
+            raise Error("handoff --inspect 只读检查不能同时提供 --file、--data 或 --stdin")
         data = payload(args)
         if name == "handoff":
             return memory.handoff(args.task, data, publish=not args.inspect)
@@ -611,9 +624,19 @@ def main(argv=None):
         else:
             selected = (args.project or Path.cwd()).resolve()
             if args.memory:
-                root, project = args.memory, selected
+                root, project = args.memory.resolve(), args.project.resolve() if args.project else None
+                if project is None:
+                    try:
+                        linked_root, linked_project = locate(selected)
+                    except (Error, OSError, ValueError, KeyError):
+                        pass
+                    else:
+                        if linked_root.resolve() == root and linked_project.resolve() != root:
+                            project = linked_project
             else:
                 root, project = locate(selected)
+                if project.resolve() == root.resolve():
+                    project = None
             damaged = args.action == "rebuild" and args.damaged
             diagnose = args.action in {"doctor", "status"} or (
                 args.action == "codex" and args.codex_action in {"doctor", "status"})

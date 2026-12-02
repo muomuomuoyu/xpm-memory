@@ -113,8 +113,14 @@ def locate(cwd):
     for candidate in (current, *current.parents):
         config = candidate / LINK
         if config.is_file():
-            data = json.loads(config.read_text(encoding="utf-8-sig"))
-            return Path(data["memory"]).resolve(), candidate
+            try:
+                data = json.loads(config.read_text(encoding="utf-8-sig"))
+            except (ValueError, UnicodeError) as exc:
+                raise Error("XPM 项目关联文件 JSON 无效") from exc
+            memory = data.get("memory") if isinstance(data, dict) else None
+            if not isinstance(memory, str) or not memory.strip():
+                raise Error("XPM 项目关联文件缺少有效的 memory 路径")
+            return Path(memory).resolve(), candidate
         if (candidate / ".memory" / "CONFIG.json").is_file():
             return candidate, candidate
     common = git_value(current, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -130,7 +136,7 @@ PROTOCOL = """## XPM Project Memory
 Entry point: `python tools/project_memory.py` (isolated memory store; do not browse `.memory/` or internal source directly).
 1. **Register & Search**: If hooks are unavailable, run `begin "<goal>" --agent <ai>` on the first turn; use `search --category <cat>` / `failures --category <cat>` and `read <8-char-prefix> --task <task-id>`. Check formal memory and `sources check` before re-reading raw reports.
 2. **Read-Only & Resource Protection**: Read-only analysis still requires `begin`/`read`/`finish` (writing only to the isolated memory store); skip only if the user explicitly forbids memory writes. Run `claim` before modifying shared files/assets, `run` for scripts, and `checkpoint` at milestones.
-3. **Finish**: Run `finish <task-id> --status completed --summary "<summary>" --tags <tag1,tag2>` before ending; use `add`/`update` only for new formal knowledge, and `status`/`recover` on errors."""
+3. **Finish**: Run `finish <task-id> --status completed --summary "<summary>" --tags <tag1,tag2>` before ending. For a Codex task, use `finish <task-id> --file result.json` with the actual outcome, for example `{"status":"completed","summary":"Reviewed fixture files","tags":["review"],"executed":["Inspected the files"],"affected_files":[],"tests":"Not run","failures":[],"remaining":[]}`. Use `add`/`update` only for new formal knowledge, and `status`/`recover` on errors."""
 
 
 LAUNCHER = '''"""Project entry point for the shared XPM installation."""
@@ -230,6 +236,8 @@ def configure_hooks(project, events, *, remove=False):
     project = Path(project).resolve()
     file = project / ".codex/hooks.json"
     cfg = json.loads(file.read_text(encoding="utf-8-sig")) if file.exists() else {"hooks": {}}
+    if not isinstance(cfg, dict):
+        raise Error("现存 Codex Hooks 配置必须为 JSON 对象")
     hooks = cfg.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise Error("现存 Codex Hooks 配置结构无效")

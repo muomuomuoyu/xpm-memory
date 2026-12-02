@@ -35,7 +35,7 @@ def atomic(path, data):
     fd, name = tempfile.mkstemp(prefix=".xpm-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(data.encode("utf-8"))
+            stream.write(data if isinstance(data, bytes) else data.encode("utf-8"))
             stream.flush()
             os.fsync(stream.fileno())
         for attempt in range(10):

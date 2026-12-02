@@ -29,7 +29,7 @@ This installs the `xpm` and `xpm-agy-hook` console scripts.
 python -m pip wheel --no-deps . -w dist/
 # Or with python -m build:
 python -m build
-pip install dist/xpm_memory-0.1.0-py3-none-any.whl
+pip install dist/xpm_memory-0.2.0a2-py3-none-any.whl
 ```
 
 ### Option C: Zero-Install Module Execution

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import sqlite3
 
 from .registry import (build_dependency_snapshots, check_dependencies, sync_memory_dependencies,
                        write_dependency_snapshots)
@@ -11,6 +12,8 @@ from .storage import (Error, FORMAL, KINDS, atomic, database, default_validity, 
                       validate_record)
 from .tasks import Tasks
 from .verify import claim_fingerprint, get_evidence, has_user_confirmation, is_evidence_current, verify_evidence_ids
+
+_UNCONFIRMED_PROJECT = object()
 
 
 class Memory(Tasks):
@@ -25,6 +28,8 @@ class Memory(Tasks):
         self.index_path = self.runtime / "index.sqlite3"
         self.state = database(self.runtime / "state.sqlite3")
         self.index = None
+        self._index_identity = None
+        self._index_fallback = fallback
         self._writer_depth = 0
         try:
             self.setup_tasks()
@@ -37,14 +42,33 @@ class Memory(Tasks):
             self.close()
             raise
 
-    def open_index(self, fallback=False):
-        if self.index is not None:
-            return
-        self.index = Index(self.root, self.index_path, self.categories, fallback=fallback)
+    def _index_file_identity(self):
+        try:
+            stat = self.index_path.stat()
+            return stat.st_dev, stat.st_ino
+        except FileNotFoundError:
+            return None
+
+    def _open_index_locked(self, fallback=None):
+        """The writer lock must cover both the file identity check and opening SQLite."""
+        changed_mode = fallback is not None and fallback != self._index_fallback
+        if fallback is not None:
+            self._index_fallback = fallback
+        if self.index is not None and (changed_mode or self._index_identity != self._index_file_identity()):
+            self.index.db.close()
+            self.index = None
+        if self.index is None:
+            self.index = Index(self.root, self.index_path, self.categories, fallback=self._index_fallback)
+            self._index_identity = self._index_file_identity()
         if not self.index.ready():
+            self.index.rebuild()
+
+    def open_index(self, fallback=None):
+        if self._writer_depth:
+            self._open_index_locked(fallback)
+        else:
             with process_lock(self.protection):
-                if not self.index.ready():
-                    self.index.rebuild()
+                self._open_index_locked(fallback)
 
     def close(self):
         if self.index is not None:
@@ -60,7 +84,6 @@ class Memory(Tasks):
     @contextmanager
     def writer(self):
         """Reentrant for nested internal calls on this connection; other processes still serialize."""
-        self.open_index()
         if self._writer_depth:
             self._writer_depth += 1
             try:
@@ -71,6 +94,8 @@ class Memory(Tasks):
         with process_lock(self.protection):
             self._writer_depth = 1
             try:
+                # Another process may have replaced the index since this connection opened.
+                self._open_index_locked()
                 self._recover()
                 if (self.runtime / "migration.json").exists():
                     raise Error("Memory migration is unfinished; resume migration before normal writes")
@@ -79,6 +104,7 @@ class Memory(Tasks):
                 self._writer_depth = 0
 
     def _ensure_readable(self):
+        self.open_index()
         if (self.runtime / "migration.json").exists():
             raise Error("Memory migration is unfinished; resume migration before normal reads")
         if self.pending.exists() and not self._writer_depth:
@@ -96,20 +122,92 @@ class Memory(Tasks):
         return rules.strip()
 
     def records(self, kind=None):
+        self.open_index()
         return self.index.list(kind)
 
     def _resolve_project_root(self, project_root=None, task=None):
-        if project_root:
+        from .install import locate
+
+        if project_root is _UNCONFIRMED_PROJECT:
+            return None
+
+        def location(candidate):
+            try:
+                root, project = locate(candidate)
+                return root.resolve(), project.resolve()
+            except (Error, OSError, ValueError, KeyError):
+                return None
+
+        def linked(candidate):
+            found = location(candidate)
+            if found and found[0] == self.root and found[1] != self.root and found[1].is_dir():
+                return found[1]
+            return None
+
+        def locator_exists(candidate):
+            return any((p / ".codex/xpm.json").exists() or (p / ".codex/xpm.json").is_symlink()
+                       for p in (candidate, *candidate.parents))
+
+        if project_root is not None:
             p = Path(project_root).resolve()
-            self.state.execute("INSERT OR REPLACE INTO event_once VALUES('last_project_root', ?)", (str(p),))
+            if not p.is_dir():
+                raise Error("项目目录不存在，请指定有效的 --project")
+            found = location(p)
+            if found and (found[0] != self.root or found[1] == self.root):
+                raise Error("所选目录关联了其他记忆库或属于记忆库本身，请核对 --memory 与 --project")
+            if not found and locator_exists(p):
+                raise Error("项目关联文件无效，不能确认来源核验目录")
+            # Explicit selection also supports unlinked projects. Remember its
+            # provenance so deletion/replacement of a formerly valid link cannot
+            # silently turn that linked project into an unlinked trusted one.
+            p = found[1] if found else p
+            stat = p.stat()
+            binding = json_text({"path": str(p), "memory": str(self.root),
+                                 "project_id": self.config.get("project_id"), "linked": bool(found),
+                                 "identity": [stat.st_dev, stat.st_ino]})
+            # A shared memory store can serve multiple worktrees. Once more than
+            # one root has been explicitly observed, the last access alone cannot
+            # choose a source workspace for an otherwise context-free read.
+            self.state.execute("INSERT OR IGNORE INTO event_once VALUES(?, ?)",
+                               ("project-root-seen:" + file_hash(str(p)), str(p)))
+            self.state.execute("INSERT OR REPLACE INTO event_once VALUES('project_root_binding', ?)", (binding,))
             return p
+        row = self.state.execute("SELECT data FROM event_once WHERE key='project_root_binding'").fetchone()
+        bound = None
+        if row:
+            try:
+                binding = json.loads(row[0])
+                candidate = Path(binding["path"]).resolve()
+                if (binding.get("memory") == str(self.root)
+                        and binding.get("project_id") == self.config.get("project_id") and candidate.is_dir()):
+                    current_link = location(candidate)
+                    stat = candidate.stat()
+                    same_directory = binding.get("identity") == [stat.st_dev, stat.st_ino]
+                    if linked(candidate) == candidate and (same_directory or "identity" not in binding):
+                        bound = candidate
+                    elif (binding.get("linked") is False and same_directory and not current_link
+                          and not locator_exists(candidate)):
+                        bound = candidate
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
         if task:
-            t = self.task(task)
-            if t.get("cwd") and Path(t["cwd"]).is_dir():
-                return Path(t["cwd"]).resolve()
+            cwd = self.task(task).get("cwd")
+            if cwd:
+                project = linked(cwd)
+                if project:
+                    return project
+                if bound and not location(cwd) and not locator_exists(Path(cwd).resolve()) and Path(cwd).resolve().is_relative_to(bound):
+                    return bound
+                # A task in another workspace must not inherit the last workspace's binding.
+                return None
+        ambiguous = self.state.execute(
+            "SELECT COUNT(*) FROM event_once WHERE key LIKE 'project-root-seen:%'").fetchone()[0] > 1
+        if bound and not ambiguous:
+            return bound
         row = self.state.execute("SELECT data FROM event_once WHERE key='last_project_root'").fetchone()
-        if row and Path(row[0]).is_dir():
-            return Path(row[0]).resolve()
+        if row and not ambiguous:
+            # v0.2.0a1 cached arbitrary CWDs. Only a matching link can validate this legacy hint.
+            return linked(row[0])
         return None
 
     def _legacy_permanent_spec(self, record):
@@ -240,8 +338,24 @@ class Memory(Tasks):
             return self._search_current(query, project_root=project_root, **options)
 
     def _search_current(self, query, *, project_root=None, **options):
-        hits = self.index.search(query, **options)
-        if hits and not options.get("history"):
+        if options.get("history"):
+            hits = self.index.search(query, **options)
+            for hit in hits:
+                hit["verified"] = False
+                hit["user_confirmed"] = False
+            return hits
+        limit = max(1, min(int(options.get("limit", 8)), 200))
+        cap = max(limit, min(int(options.get("candidates", 20)), 500))
+        skip = dict(options.get("skip") or {})
+        selected, hashes = [], set()
+        inspected = 0
+        while inspected < cap and len(selected) < limit:
+            hits = self.index.search(query, **{**options, "limit": min(limit - len(selected), cap - inspected),
+                                               "candidates": cap, "skip": skip})
+            if not hits:
+                break
+            inspected += len(hits)
+            skip.update((h["id"], h["revision"]) for h in hits)
             chk = self.check_candidates_validity([h["id"] for h in hits], project_root=project_root)
             excluded = chk["invalidated"] | chk["unconfirmed_root"]
             hits = [h for h in hits if h["id"] not in excluded]
@@ -254,12 +368,14 @@ class Memory(Tasks):
                     hit["user_confirmed"] = not hit["legacy_user_assertion"]
             if options.get("include_unverified") is False:
                 hits = [h for h in hits if h.get("verified") or h.get("user_confirmed")]
-        else:
             for hit in hits:
-                # Historical status is never a statement about present correctness.
-                hit["verified"] = False
-                hit["user_confirmed"] = False
-        return hits
+                digest = self.index.db.execute("SELECT hash FROM docs WHERE id=?", (hit["id"],)).fetchone()[0]
+                if digest not in hashes:
+                    hashes.add(digest)
+                    selected.append(hit)
+                    if len(selected) == limit:
+                        break
+        return selected
 
     def retrieve(self, query, *, task=None, category=None, rehydrate=False, strict=False,
                  branch_override="", base_override="", project_root=None, **options):
@@ -269,7 +385,8 @@ class Memory(Tasks):
             loaded = dict(self.state.execute("SELECT memory,revision FROM loaded WHERE task=?", (task,)))
         root = self._resolve_project_root(project_root, task=task)
         hits = self.search(query, category=category, skip=loaded, branch=state.get("branch", branch_override),
-                           base=state.get("base_commit", base_override), strict=strict, project_root=root, **options)
+                           base=state.get("base_commit", base_override), strict=strict,
+                           project_root=root if root is not None else _UNCONFIRMED_PROJECT, **options)
         retrieval = None
         if task:
             retrieval = uid()
@@ -472,6 +589,12 @@ class Memory(Tasks):
                 # Fresh dependency baselines are only for new references in an unverified draft.
                 if references_edited and root:
                     snapshots, _ = build_dependency_snapshots(self, record, root)
+                    retained = {row[2]: row for row in self._dependency_rows(old)}
+                    snapshots = [(row[0], record["revision"], *retained[row[2]][2:])
+                                 if row[2] in retained else row for row in snapshots]
+                elif references_edited and any(record.get(field) for field in
+                                                ("source_refs", "affected_files", "affected_assets")):
+                    raise Error("修改来源引用需要明确的项目目录，请指定 --project")
                 if record["status"] == "verified":
                     if not root:
                         raise Error("Verified revision requires the current project workspace")
@@ -501,6 +624,7 @@ class Memory(Tasks):
                 batch, data.get("author_agent", old["author_agent"]),
                 dependencies=snapshots,
                 invalidations=inv_list,
+                replace_dependencies={memory_id} if references_edited else (),
             )[0]
 
     def promote(self, memory_id, revision, evidence_ids, *, project_root, author_agent=None):
@@ -612,6 +736,10 @@ class Memory(Tasks):
             return self.index.rebuild()
 
     def validate(self):
+        with self.writer():
+            return self._validate_current()
+
+    def _validate_current(self):
         found = {}
         metadata = {}
         for path in self.index.paths():
@@ -633,7 +761,9 @@ class Memory(Tasks):
                 "git_conflicts": bool(git_value(self.root, "ls-files", "-u"))}
 
     def _page(self, category, changes):
-        rows = {row["id"]: row for row in self.records()
+        # Called under the publication/migration writer lock. Migration intentionally
+        # bypasses writer() while its recovery journal is present.
+        rows = {row["id"]: row for row in self.index.list()
                 if row["category"] == category and row["type"] in FORMAL}
         for record in changes:
             rows.pop(record["id"], None)
@@ -648,14 +778,16 @@ class Memory(Tasks):
             lines.append(f"  {row['summary'].replace(chr(10), ' ')}。关联 {refs}。历史入口 history {row['id']}")
         return "\n".join(lines) + "\n"
 
-    def _publish(self, records, agent, receipt=None, *, dependencies=None, invalidations=None):
+    def _publish(self, records, agent, receipt=None, *, dependencies=None, invalidations=None,
+                 replace_dependencies=()):
         dependency_map = {(r[0], r[1], r[2]): tuple(r) for r in (dependencies or ())}
         bindings = []
         for record in records:
             if record["type"] not in FORMAL:
                 continue
             existing = self.index.db.execute("SELECT data FROM docs WHERE id=?", (record["id"],)).fetchone()
-            if existing and not any(k[:2] == (record["id"], record["revision"]) for k in dependency_map):
+            if (existing and record["id"] not in replace_dependencies
+                    and not any(k[:2] == (record["id"], record["revision"]) for k in dependency_map)):
                 old = json.loads(existing[0])
                 for row in self._dependency_rows(old):
                     original = dependency_map.get((row[0], row[1], row[2]), row)
@@ -798,20 +930,54 @@ class Memory(Tasks):
         self.pending.unlink()
 
     def stats(self):
+        self.open_index()
         rows = self.index.db.execute("SELECT type,COUNT(*) AS n FROM docs GROUP BY type").fetchall()
         counts = {row["type"]: row["n"] for row in rows}
         return {"counts": counts, "total": sum(counts.values()), "fts5": self.index.fts,
                 "index_version": INDEX_VERSION, "root": str(self.root), "runtime": str(self.runtime)}
 
     def rebuild_damaged_index(self):
-        if self.index is not None:
-            self.index.db.close()
-            self.index = None
         with process_lock(self.protection):
-            for path in self.runtime.glob("index.sqlite3*"):
-                if path.name in {"index.sqlite3", "index.sqlite3-wal", "index.sqlite3-shm"}:
-                    path.replace(path.with_name(path.name + ".backup-" + uid()))
-            self.index = Index(self.root, self.index_path, self.categories)
+            if self.index is not None:
+                self.index.db.close()
+                self.index = None
+            backup = ".backup-" + uid()
+            moved = []
+            try:
+                for name in ("index.sqlite3", "index.sqlite3-wal", "index.sqlite3-shm"):
+                    path = self.runtime / name
+                    if path.exists():
+                        target = path.with_name(path.name + backup)
+                        try:
+                            path.replace(target)
+                        except FileNotFoundError:
+                            if name == "index.sqlite3":
+                                raise
+                            # The last external SQLite reader may have removed a sidecar.
+                            continue
+                        moved.append((path, target))
+            except OSError as rotation_error:
+                # Windows can deny renaming a file held by another SQLite
+                # connection. Undo a partial rotation before trying an in-place
+                # transactional rebuild of a still-readable database.
+                try:
+                    for path, target in reversed(moved):
+                        target.replace(path)
+                except OSError as rollback_error:
+                    raise Error("索引轮换未完成；请保留 index.sqlite3.backup-*，关闭其他 XPM 进程后恢复") from rollback_error
+                try:
+                    self.index = Index(self.root, self.index_path, self.categories, fallback=self._index_fallback)
+                    self._index_identity = self._index_file_identity()
+                    count = self.index.rebuild()
+                    self._recover()
+                    return count
+                except (sqlite3.Error, OSError):
+                    if self.index is not None:
+                        self.index.db.close()
+                        self.index = None
+                    raise Error("索引文件被占用且无法原位重建。关闭其他 XPM 进程后重试 rebuild --damaged") from rotation_error
+            self.index = Index(self.root, self.index_path, self.categories, fallback=self._index_fallback)
+            self._index_identity = self._index_file_identity()
             count = self.index.rebuild()
             self._recover()
         return count

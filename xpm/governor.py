@@ -1,10 +1,11 @@
 """Budget and account for local context without claiming host delivery."""
+from contextlib import ExitStack
 import json
 import re
 import time
 
 from .search import clip, weight
-from .storage import Error, file_hash, json_text, safe_text, transaction, uid
+from .storage import Error, file_hash, json_text, process_lock, safe_text, transaction, uid
 
 BUDGETS = {"startup": 320, "simple": 180, "continuous": 260, "ordinary": 650,
            "complex": 1350, "handoff": 2200, "compact": 1700}
@@ -15,8 +16,11 @@ READ_ONLY = re.compile(r"^(?:查一下(?:状态|版本|进度)|查看(?:状态|�
 TASK_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 REQUIRED = re.compile(r"禁止|不得|不允许|不能|不可|必须|只允许|只能|保留|除非|例外|验收|"
                       r"must\b|never\b|do not\b|only\b|unless\b|acceptance\b", re.I)
-REPLACE_ALL = re.compile(r"(?:全部|整份)替代此前要求|此前要求全部作废|以本条替代此前所有要求|"
-                         r"replace all previous requirements", re.I)
+# Only an affirmative command at the start of the prompt can discard inherited requirements.
+REPLACE_ALL = re.compile(
+    r"^\s*(?:(?:继续(?:编辑)?|纠正|更正|continue|instead)\s*[。.!！,:：，;；]\s*)?"
+    r"(?:请\s*|please\s+)?(?:(?:全部|整份)替代此前要求|此前要求全部作废|以本条替代此前所有要求|"
+    r"replace all previous requirements)\s*(?:$|[。.!！:：；;\n])", re.I)
 
 
 def setup(connection):
@@ -26,6 +30,7 @@ def setup(connection):
             task TEXT NOT NULL, source TEXT NOT NULL, item TEXT NOT NULL, revision INTEGER NOT NULL,
             digest TEXT NOT NULL, tokens INTEGER NOT NULL, state TEXT NOT NULL,
             simulated INTEGER NOT NULL, created REAL NOT NULL, delivery_state TEXT NOT NULL DEFAULT 'unknown',
+            replay_key TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(batch,item,revision,digest)
         );
         CREATE INDEX IF NOT EXISTS context_frame ON context_ledger(session,generation,simulated,state,turn);
@@ -41,14 +46,53 @@ def setup(connection):
             hard_constraints TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(task,revision)
         );
     """)
-    if "delivery_state" not in {row[1] for row in connection.execute("PRAGMA table_info(context_ledger)")}:
-        with transaction(connection):
-            if "delivery_state" not in {row[1] for row in connection.execute("PRAGMA table_info(context_ledger)")}:
-                connection.execute("ALTER TABLE context_ledger ADD COLUMN delivery_state TEXT NOT NULL DEFAULT 'unknown'")
+    for column, default in (("delivery_state", "unknown"), ("replay_key", "")):
+        if column not in {row[1] for row in connection.execute("PRAGMA table_info(context_ledger)")}:
+            with transaction(connection):
+                if column not in {row[1] for row in connection.execute("PRAGMA table_info(context_ledger)")}:
+                    connection.execute(f"ALTER TABLE context_ledger ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
+
+
+def _lease_path(memory, batch):
+    return memory.runtime / "context-reservations" / (file_hash(batch) + ".lock")
+
+
+def _expire_abandoned(memory, session, generation, fixture, cutoff):
+    db = memory.state
+    batches = db.execute("""SELECT DISTINCT batch FROM context_ledger WHERE session=? AND generation=?
+        AND simulated=? AND state='reserved' AND created<?""", (session, generation, fixture, cutoff)).fetchall()
+    for (batch,) in batches:
+        path = _lease_path(memory, batch)
+        if path.exists():
+            # The kernel releases this batch's lock when its process dies. A slow
+            # output callback keeps it, without blocking unrelated SQLite writers.
+            try:
+                with process_lock(path, timeout=0):
+                    pass
+            except Error:
+                continue
+            path.unlink(missing_ok=True)
+        db.execute("UPDATE context_ledger SET state='expired' WHERE batch=? AND state='reserved'", (batch,))
+
+
+def _turn_cap(db, fixture, session, generation, turn, budget):
+    key = "context-budget-v2:" + json_text([fixture, session, generation, turn])
+    row = db.execute("SELECT data FROM event_once WHERE key=?", (key,)).fetchone()
+    if row:
+        return int(row[0])
+    # Old keys joined unescaped components with colons. Reuse an old cap only
+    # when this exact frame actually reserved (or suppressed) a batch.
+    legacy = f"context-budget:{fixture}:{session}:{generation}:{turn}"
+    row = db.execute("""SELECT data FROM event_once WHERE key=? AND EXISTS (
+        SELECT 1 FROM context_ledger WHERE simulated=? AND session=? AND generation=? AND turn=?)""",
+        (legacy, fixture, session, generation, turn)).fetchone()
+    cap = int(row[0]) if row else budget
+    db.execute("INSERT INTO event_once VALUES (?,?)", (key, str(cap)))
+    return cap
 
 
 def reserve(memory, session, turn, generation, task, source, budget, fragments, *, simulated=False,
-            repeat=False):
+            repeat=False, replay_key=None):
     """Reserve a whole batch atomically. Emission is local, delivery is unknown."""
     db = memory.state
     fixture = int(simulated)
@@ -58,46 +102,54 @@ def reserve(memory, session, turn, generation, task, source, budget, fragments, 
     estimated = 0
     duplicates = 0
     insert = """INSERT OR IGNORE INTO context_ledger
-        (batch,session,turn,generation,task,source,item,revision,digest,tokens,state,simulated,created)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"""
-    with transaction(db):
-        db.execute("""UPDATE context_ledger SET state='expired' WHERE session=? AND generation=?
-                      AND simulated=? AND state='reserved' AND created<?""",
-                   (session, generation, fixture, clock - 90))
-        budget_key = f"context-budget:{fixture}:{session}:{generation}:{turn}"
-        db.execute("INSERT OR IGNORE INTO event_once VALUES(?,?)", (budget_key, str(budget)))
-        cap = int(db.execute("SELECT data FROM event_once WHERE key=?", (budget_key,)).fetchone()[0])
-        used = db.execute("""SELECT COALESCE(SUM(tokens),0) FROM context_ledger
-            WHERE session=? AND generation=? AND turn=? AND simulated=? AND state IN ('reserved','emitted')""",
-            (session, generation, turn, fixture)).fetchone()[0]
-        for item, revision, content, required in sorted(fragments, key=lambda value: not value[3]):
-            if not content:
-                continue
-            digest = file_hash(content)
-            duplicate = not repeat and db.execute("""SELECT 1 FROM context_ledger
-                WHERE session=? AND generation=? AND simulated=? AND state IN ('reserved','emitted')
-                AND ((item=? AND revision=?) OR (digest=? AND item NOT LIKE 'request:%'))
-                AND (item NOT LIKE 'request:%' OR item=?) LIMIT 1""",
-                (session, generation, fixture, item, revision, digest, item)).fetchone()
-            if duplicate:
-                duplicates += 1
-                continue
-            tokens = weight(content) + (1 if chosen else 0)
-            if not required and used + estimated + tokens > cap:
-                continue
-            chosen.append(content)
-            estimated += tokens
-            db.execute(insert,
-                       (batch, session, turn, generation, task, source, item, revision,
-                        digest, tokens, "reserved", fixture, clock))
-        if not chosen or duplicates:
-            db.execute(insert,
-                       (batch, session, turn, generation, task, source, "diagnostic", 0,
-                        str(duplicates), 0, "suppressed" if not chosen else "deduplicated", fixture, clock))
+        (batch,session,turn,generation,task,source,item,revision,digest,tokens,state,simulated,created,replay_key)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
+    # An unkeyed explicit repeat starts a fresh batch but still deduplicates
+    # duplicate fragments offered within that batch.
+    replay = replay_key or (batch if repeat else "")
+    with ExitStack() as leases:
+        with transaction(db):
+            _expire_abandoned(memory, session, generation, fixture, clock - 90)
+            cap = _turn_cap(db, fixture, session, generation, turn, budget)
+            used = db.execute("""SELECT COALESCE(SUM(tokens),0) FROM context_ledger
+                WHERE session=? AND generation=? AND turn=? AND simulated=? AND state IN ('reserved','emitted')""",
+                (session, generation, turn, fixture)).fetchone()[0]
+            for item, revision, content, required in sorted(fragments, key=lambda value: not value[3]):
+                if not content:
+                    continue
+                digest = file_hash(content)
+                duplicate = db.execute("""SELECT 1 FROM context_ledger
+                    WHERE session=? AND generation=? AND simulated=? AND state IN ('reserved','emitted')
+                    AND (?=0 OR (turn=? AND replay_key=?))
+                    AND ((item=? AND revision=?) OR (digest=? AND item NOT LIKE 'request:%'))
+                    AND (item NOT LIKE 'request:%' OR item=?) LIMIT 1""",
+                    (session, generation, fixture, int(repeat), turn, replay, item, revision, digest, item)).fetchone()
+                if duplicate:
+                    duplicates += 1
+                    continue
+                tokens = weight(content) + (1 if chosen else 0)
+                if not required and used + estimated + tokens > cap:
+                    continue
+                chosen.append(content)
+                estimated += tokens
+                db.execute(insert, (batch, session, turn, generation, task, source, item, revision,
+                                    digest, tokens, "reserved", fixture, clock, replay))
+            if not chosen or duplicates:
+                db.execute(insert, (batch, session, turn, generation, task, source, "diagnostic", 0,
+                                    str(duplicates), 0, "suppressed" if not chosen else "deduplicated",
+                                    fixture, clock, replay))
+            if chosen:
+                path = _lease_path(memory, batch)
+                leases.callback(path.unlink, missing_ok=True)
+                leases.enter_context(process_lock(path))
+        held = leases.pop_all()
 
     def finalize(success):
-        db.execute("UPDATE context_ledger SET state=? WHERE batch=? AND state='reserved'",
-                   ("emitted" if success else "failed", batch))
+        try:
+            db.execute("UPDATE context_ledger SET state=? WHERE batch=? AND state='reserved'",
+                       ("emitted" if success else "failed", batch))
+        finally:
+            held.close()
 
     return {"text": "\n".join(chosen), "estimated_tokens": estimated, "finalize": finalize}
 

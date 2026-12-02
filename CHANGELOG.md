@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0a2] - 2026-12-02 (Alpha pre-release)
+
+- Honor explicit memory-persistence opt-out before opening the store, including later events without prompts and delayed event replay. Track only opaque consent identities outside project memory.
+- Register subsequent Antigravity turns, preserve prompt revisions and immutable receipts, and validate the linked workspace independently of execution CWD.
+- Resolve source roots from explicit selection, matching links, or an unambiguous proven binding. Re-linked, removed, replaced, and ambiguous roots cannot silently invalidate knowledge.
+- Preserve quoted/negated requirements, recover the latest compaction, and ignore late duplicate compaction events.
+- Reopen replaced index connections under the writer lock; roll back partial rotation and rebuild in place when file sharing prevents replacement.
+- Maintain FTS5 during fallback queries, detect actual module availability, and rebuild stale full-text data on restoration.
+- Correct reference removal, retained dependency baselines, hidden paths, restored source registration, binary stat checks, and search refill.
+- Count actual unittest success independently of captured output; reject all-skipped/all-expected-failure evidence, and handle skipped subtests correctly.
+- Correct migration-derived category pages, including conservative repair of untouched a1-generated pages, without refreshing knowledge proof or changing receipts.
+- Restore original worktree bytes during migration rollback, including LF and CRLF with Git `core.autocrlf` enabled.
+- Support Unicode operator passphrases, reject handoff inspection payloads and archived checkpoints, provide complete Codex finish flags, and ship isolated installation diagnostics.
+- Add regression tests and an independent audit repair verification workflow. Existing operator authority, claim binding, and zero runtime dependency constraints remain enforced.
+
 ## [0.2.0-alpha] - 2026-12-01 (dev: feat/memory-integrity-verification)
 
 ### Unpublished integration revision
