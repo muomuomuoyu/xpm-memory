@@ -152,6 +152,23 @@ class AdapterRegressions(unittest.TestCase):
         self.assertIn("New fixture constraint identifier.", str(result))
         self.assertEqual({}, self.codex("SessionStart", turn="t2", source="compact", event_id="b"))
 
+    def test_manual_compaction_reuses_archived_turn_without_adding_checkpoint(self):
+        from xpm.governor import frame
+
+        self.codex("UserPromptSubmit", prompt="Keep the fixture constraint ORBITAL-47.")
+        task = self.memory.active("cx")[0]["id"]
+        self.memory.finish(task, {"status": "awaiting_user", "summary": "The fixture is waiting for review.",
+                                  "tags": ["fixture"], "executed": [], "affected_files": [], "tests": [],
+                                  "failures": [], "remaining": ["Review the fixture."]}, automatic=True)
+        checkpoint = self.memory.last_checkpoint(task)
+        self.assertEqual({}, self.codex("PreCompact", turn="manual", event_id="compact-1"))
+        self.codex("PostCompact", turn="manual", event_id="compact-1")
+        self.assertEqual("post", frame(self.memory, "cx")["phase"])
+        self.assertEqual(checkpoint, self.memory.last_checkpoint(task))
+        self.assertTrue(self.memory.verify_receipt(task))
+        recovery = self.codex("SessionStart", turn="", source="compact", event_id="compact-1")
+        self.assertIn("ORBITAL-47", str(recovery))
+
     def test_user_config_wrong_shape_preserved(self):
         file = self.project / ".codex/hooks.json"
         file.write_text("[]", encoding="utf-8")

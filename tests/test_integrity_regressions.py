@@ -13,7 +13,7 @@ from xpm.migrate import migrate_v1_to_v2
 from xpm.operator import enroll_operator, prompt_passphrase, require_operator
 from xpm.registry import (check_dependencies, check_referenced_sources, link_source_memory,
                           list_sources, scan_doc_sources)
-from xpm.storage import Error, atomic, git, git_value, json_text, serialize
+from xpm.storage import Error, atomic, deserialize, git, git_value, json_text, serialize, validate_record
 from xpm.verify import (PythonUnittestValidator, _unittest_executed, approve_policy,
                         is_evidence_current, run_verification)
 
@@ -34,6 +34,43 @@ class IntegrityRegressions(unittest.TestCase):
         return self.memory.add({"title": "Audio configuration", "summary": "Local audio settings",
                                 "body": "The project uses the reviewed settings.", "source_refs": [path]},
                                project_root=self.project)
+
+    def test_legacy_course_registry_preserves_sources_and_accepts_new_entries(self):
+        (self.project / "new.md").write_text("Fixture notes", encoding="utf-8")
+        self.add_source("new.md")
+        self.memory.state.executescript("""
+            DROP INDEX idx_xpm_source_status;
+            ALTER TABLE source_registry RENAME COLUMN scope TO course_scope;
+            ALTER TABLE source_registry ADD COLUMN project_ref TEXT NOT NULL DEFAULT '';
+            INSERT INTO source_registry
+                (source_id, course_scope, project_ref, file_path, status, last_processed)
+            VALUES ('legacy-source', 'reference', 'fixture-01', 'archived.md', 'historical_only', '2026-01-01');
+        """)
+        with Memory(self.repo) as upgraded:
+            self.assertEqual(1, check_referenced_sources(upgraded, self.project, apply=True)["new"])
+        with Memory(self.repo) as reopened:
+            sources = {row["file_path"]: row for row in list_sources(reopened)}
+            historical = sources["archived.md"]
+            self.assertEqual(("legacy-source", "reference", "fixture-01", "historical_only"),
+                             (historical["source_id"], historical["scope"], historical["project_ref"], historical["status"]))
+            self.assertEqual("project", sources["new.md"]["scope"])
+
+    def test_legacy_provenance_aliases_only_apply_to_version_one_records(self):
+        record = self.add_source("fixture.md")
+        for alias in ("teacher_explicit", "official_material", "unverified_guess", "ai_explanation"):
+            with self.subTest(alias=alias):
+                original = serialize(dict(record, schema_version=1, provenance=alias))
+                legacy = deserialize(original)
+                validate_record(legacy, self.memory.categories, allow_v1_provenance=True)
+                self.assertEqual(original, serialize(legacy))
+                with self.assertRaises(Error):
+                    validate_record(legacy, self.memory.categories)
+                modern = deserialize(serialize(dict(record, schema_version=2, provenance=alias)))
+                with self.assertRaises(Error):
+                    validate_record(modern, self.memory.categories, allow_v1_provenance=True)
+        legacy = deserialize(serialize(dict(record, schema_version=1, provenance="unknown_origin")))
+        with self.assertRaises(Error):
+            validate_record(legacy, self.memory.categories, allow_v1_provenance=True)
 
     def test_exact_hidden_filename_for_check_link_and_dependencies(self):
         hidden = self.project / ".editorconfig"

@@ -7,7 +7,7 @@
   - **Python**: `>= 3.10` (tested on Python 3.13)
   - **Git**: `>= 2.42.0` (required for `git worktree add --orphan` in `xpm init`; verified on Git 2.47.3 and 2.52.0)
   - **SQLite**: Bundled with Python (FTS5 recommended; automatic token-matching fallback if FTS5 is absent)
-  - **Build tool** (only for building/installing from source via `pip`): `setuptools >= 61.0`
+  - **Build tool** (only for building/installing from source via `pip`): `setuptools >= 77.0.3`
 
 ## Install
 
@@ -29,7 +29,7 @@ This installs the `xpm` and `xpm-agy-hook` console scripts.
 python -m pip wheel --no-deps . -w dist/
 # Or with python -m build:
 python -m build
-pip install dist/xpm_memory-0.2.0a2-py3-none-any.whl
+pip install dist/xpm_memory-0.2.0-py3-none-any.whl
 ```
 
 ### Option C: Zero-Install Module Execution
@@ -37,6 +37,12 @@ pip install dist/xpm_memory-0.2.0a2-py3-none-any.whl
 ```bash
 python -m xpm.cli --help
 ```
+
+## Upgrade an Existing Store
+
+Pause writers and back up the memory worktree, its Git common repository and the runtime directory together. Rehearse the upgrade on an isolated copy with its worktree and runtime paths redirected to the copy. Preserve any unrelated uncommitted changes before migrating. Use the new package’s `xpm` command when an older linked launcher still loads bundled source.
+
+For schema v1, run `xpm --memory <worktree> migrate --project-root <project>` using the intended source project, then run `xpm --memory <worktree> validate`. The migration preserves historic session records and receipts. Technical claims without current verification evidence may require review. Keep the complete backup for a return to the previous software version, including its original SQLite schema. Stores already on schema v2 can use the upgraded package directly.
 
 ## Initialize & Link a Project
 

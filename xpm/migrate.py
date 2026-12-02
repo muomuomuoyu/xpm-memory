@@ -7,7 +7,7 @@ import sqlite3
 
 from .registry import sync_memory_dependencies
 from .verify import claim_fingerprint
-from .storage import (Error, FORMAL, atomic, default_validity, deserialize, file_hash, git, git_value,
+from .storage import (Error, FORMAL, V1_PROVENANCE_ALIASES, atomic, default_validity, deserialize, file_hash, git, git_value,
                       json_text, now, process_lock, serialize, uid, validate_record)
 
 MESSAGE = "memory(migrate): Upgrade schema v1 to v2"
@@ -38,6 +38,9 @@ def _make_plan(memory):
         if rec.get("type") not in FORMAL:
             # Session receipts and historical checkpoint/handoff bytes are immutable.
             continue
+        provenance = rec.get("provenance")
+        if rec.get("schema_version") == 1 and isinstance(provenance, str) and provenance in V1_PROVENANCE_ALIASES:
+            rec["provenance"] = V1_PROVENANCE_ALIASES[provenance]
         rec["schema_version"] = 2
         rec.setdefault("knowledge_key", "")
         rec.setdefault("identity_state", "identified" if rec["knowledge_key"] else "pending_identification")

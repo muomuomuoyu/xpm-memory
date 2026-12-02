@@ -31,6 +31,15 @@ SHA_REF_RE = re.compile(r"^(.*?)\s*·\s*SHA256\s+([0-9a-fA-F]{64})\s*$")
 
 
 def setup_registry(connection):
+    legacy_scope = """
+        SELECT 1 FROM pragma_table_info('source_registry') WHERE name = 'course_scope'
+        AND NOT EXISTS (SELECT 1 FROM pragma_table_info('source_registry') WHERE name = 'scope')
+    """
+    if connection.execute(legacy_scope).fetchone():
+        with transaction(connection):
+            if connection.execute(legacy_scope).fetchone():
+                connection.execute("ALTER TABLE source_registry RENAME COLUMN course_scope TO scope")
+
     connection.executescript("""
         CREATE TABLE IF NOT EXISTS source_registry (
             source_id TEXT PRIMARY KEY,

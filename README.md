@@ -2,11 +2,11 @@
 
 [中文说明 (README.zh-CN.md)](README.zh-CN.md)
 
-**XPM** is an **Alpha-stage** (`v0.2.0a2`), lightweight, local-first, zero-dependency Python system for persistent cross-AI project memory, task handoff, resource locking, knowledge integrity, deterministic verification, and low-token context governance.
+**XPM** is a lightweight, local-first, zero-dependency Python system for persistent cross-AI project memory, task handoff, resource locking, knowledge integrity, deterministic verification, and low-token context governance.
 
 It stores formal knowledge (`chapter`, `decision`, `failure`) and session logs as structured Markdown in an isolated Git worktree (`.memory/`), indexed by a rebuildable SQLite FTS5 database (`index.sqlite3`) and a transactional runtime ledger (`state.sqlite3`).
 
-> **Alpha update (0.2.0a2).** This version fixes persistence opt-out, turn registration, source validation, constraint recovery, concurrent indexing, and verification evidence. Migration rollback restores the original file bytes, including Windows line endings. Live client acceptance is tracked in the [feature matrix](docs/FEATURE_MATRIX.md). See the [repair and upgrade notes](docs/REPAIR_NOTES_v0.2.0a2.md) for details.
+> **v0.2.0** is the first stable release for core project memory and the CLI. Live Codex CLI acceptance was run on Windows. The [feature matrix](docs/FEATURE_MATRIX.md) records each integration’s coverage, and the [upgrade guide](docs/installation.md#upgrade-an-existing-store) covers older stores.
 
 ## Key Features
 
@@ -59,7 +59,7 @@ python tools/project_memory.py finish <task-id> --status completed --summary "Im
 | Platform | Integration | Status | Notes |
 |---|---|---|---|
 | **Manual / Any AI CLI** | `python tools/project_memory.py` + `AGENTS.md` | **Verified** | Full task, search, claim, handoff, and receipt lifecycle |
-| **Codex CLI** | `.codex/hooks.json` (11 events) + `codex install` | **Adapter tests passed / native acceptance pending** | Generates 11 hook definitions; an untrusted project may expose zero enabled hooks. `codex doctor` reports observed trust warnings. |
+| **Codex CLI** | `.codex/hooks.json` (11 events) + `codex install` | **Live CLI verified on Windows** | Tests covered trust, task registration, tool events, opt-out, resource denial, compaction recovery, interruption, handoff and archival receipts. |
 | **Codex Desktop** | Project `.codex/hooks.json` | **Experimental** | Config generated; live Desktop hook review/trigger unverified |
 | **Google Antigravity** | `xpm/agy_hook.py` (`PreInvocation`, `SessionStart`, `Stop`) + `AGENTS.md` | **Verified (Unit/Adapter)** / **Pending Live App E2E** | Adapter & opt-out tested in unit tests; live IDE session E2E pending |
 | **DeepSeek Harness (DSH)** | `AGENTS.md` + CLI (`--agent dsh`) | **Verified (CLI)** / **No Native Hooks** | Works via terminal CLI; no native workspace hook interface observed |
