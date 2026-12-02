@@ -57,6 +57,8 @@ def prompt_passphrase(*, enrollment=False):
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise Error("Operator commands require a human-controlled interactive terminal")
     secret = getpass.getpass("XPM operator passphrase: ")
-    if enrollment and not hmac.compare_digest(secret, getpass.getpass("Repeat passphrase: ")):
-        raise Error("Passphrases do not match")
+    if enrollment:
+        repeated = getpass.getpass("Repeat passphrase: ")
+        if not hmac.compare_digest(secret.encode("utf-8"), repeated.encode("utf-8")):
+            raise Error("Passphrases do not match")
     return secret

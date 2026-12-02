@@ -3,6 +3,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import sqlite3
 
 from .storage import (Error, KINDS, database, deserialize, fold_accents, json_text, norm,
                       transaction, validate_record)
@@ -118,13 +119,20 @@ class Index:
             self.aliases = (*ALIASES, *json.loads(glossary.read_text(encoding="utf-8")))
         profiles_file = self.root / ".memory" / "PROFILES.json"
         self.profiles = json.loads(profiles_file.read_text(encoding="utf-8")) if profiles_file.is_file() else {}
+        # IF NOT EXISTS checks the catalog, not the module on this connection.
+        # An unknown PRAGMA normally returns no rows; restricted builds can reject it.
+        try:
+            has_fts5 = any(row[0] == "fts5" for row in self.db.execute("PRAGMA module_list"))
+        except (sqlite3.OperationalError, sqlite3.NotSupportedError):
+            has_fts5 = False
         previous = self.db.execute("PRAGMA user_version").fetchone()[0]
         if previous not in (0, 1, 2, 3, INDEX_VERSION):
             raise Error("索引版本需要升级，请重建")
         if previous != INDEX_VERSION:
             with transaction(self.db):
                 self.db.execute("DROP TABLE IF EXISTS docs")
-                self.db.execute("DROP TABLE IF EXISTS fts")
+                if has_fts5:
+                    self.db.execute("DROP TABLE IF EXISTS fts")
                 self.db.execute("DROP TABLE IF EXISTS info")
                 self.db.execute(f"PRAGMA user_version = {INDEX_VERSION}")
         self.db.executescript("""
@@ -139,14 +147,14 @@ class Index:
             CREATE INDEX IF NOT EXISTS docs_key ON docs(knowledge_key, scope, status);
             CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT);
         """)
-        self.fts = False
-        if not fallback:
-            try:
-                self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, labels, body)")
-                self.fts = True
-            except Exception as exc:
-                if "no such module" not in str(exc):
-                    raise
+        self.fts = has_fts5 and not fallback
+        if self.fts:
+            self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, labels, body)")
+
+        # Forced fallback changes the query algorithm; a writable FTS5 table
+        # can still be kept current for other processes using the same index.
+        self.maintain_fts = self.fts or (has_fts5 and bool(self.db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='fts'").fetchone()))
 
     def paths(self):
         for folder in {*KINDS.values(), "archive"}:
@@ -189,15 +197,17 @@ class Index:
             (record["id"], relative, json_text(data), fold_accents(record["title"]), record["category"], record["type"],
              record["status"], record["scope"], record["content_hash"], " " + " ".join([title, labels, body]) + " ",
              knowledge_key, validity)).fetchone()[0]
-        if self.fts:
+        if self.maintain_fts:
             if existing:
                 self.db.execute("DELETE FROM fts WHERE rowid=?", (rowid,))
             self.db.execute("INSERT INTO fts(rowid,id,title,labels,body) VALUES(?,?,?,?,?)", (rowid, record["id"], title, labels, body))
+        else:
+            self.db.execute("DELETE FROM info WHERE key='fts_ready'")
 
     def rebuild(self):
         with transaction(self.db):
             self.db.execute("DELETE FROM docs")
-            if self.fts:
+            if self.maintain_fts:
                 self.db.execute("DELETE FROM fts")
             seen = set()
             parents = set()
@@ -214,14 +224,15 @@ class Index:
                 seen.add(record["id"])
                 self.upsert(relative, record)
             self.db.execute("INSERT OR REPLACE INTO info VALUES('ready', '1')")
-            if self.fts:
-                self.db.execute("INSERT OR REPLACE INTO info VALUES('fts_ready', '1')")
+            if self.maintain_fts:
+                self.db.execute("INSERT OR REPLACE INTO info VALUES('fts_ready', '2')")
             else:
                 self.db.execute("DELETE FROM info WHERE key='fts_ready'")
         return len(seen)
 
     def ready(self):
-        return self.db.execute("SELECT 1 FROM info WHERE key=?", ("fts_ready" if self.fts else "ready",)).fetchone() is not None
+        key, version = ("fts_ready", "2") if self.fts else ("ready", "1")
+        return self.db.execute("SELECT 1 FROM info WHERE key=? AND value=?", (key, version)).fetchone() is not None
 
     def get(self, memory_id):
         row = self.db.execute("SELECT path FROM docs WHERE id=?", (memory_id,)).fetchone()

@@ -131,7 +131,7 @@ class Tasks:
                 if existing["id"] == task_id:
                     self._insert_request(task_id, original_text, request_source or "cli_summary",
                                          original is not None, parent=parent,
-                                         replaces=bool(parent and original and REPLACE_ALL.search(original[:180])))
+                                         replaces=bool(parent and original and REPLACE_ALL.match(original)))
         state = dict(existing)
         if execute_search:
             state["context"] = self.context(state["goal"], task=state["id"], category=category, budget=budget)
@@ -177,7 +177,7 @@ class Tasks:
                 raise Error("请把已归档任务的纠正记入后续轮次")
             return self._insert_request(task, original, source, True, previous=previous, replaces=replaces)
 
-    def observe_prompt(self, task, original):
+    def observe_prompt(self, task, original, *, source="codex_user_prompt_submit"):
         fingerprint = file_hash(safe_text(original))
         if self.request(task)["request_hash"] == fingerprint:
             return
@@ -188,8 +188,8 @@ class Tasks:
             if self.state.execute("SELECT 1 FROM user_requests WHERE task=? AND request_hash=?",
                                   (task, fingerprint)).fetchone():
                 return
-            self._insert_request(task, original, "codex_user_prompt_submit", True, previous=previous,
-                                 replaces=bool(REPLACE_ALL.search(original[:180])))
+            self._insert_request(task, original, source, True, previous=previous,
+                                 replaces=bool(REPLACE_ALL.match(original)))
 
     def effective_requests(self, task):
         rows = []
@@ -234,6 +234,7 @@ class Tasks:
         key = uid()
         with transaction(self.state):
             state = self.task(task)
+            self._check_open_round(state)
             previous = self.last_checkpoint(task)
             carry = json.loads(previous["data"]) if previous else {}
             fields = {key: carry[key] for key in ("completed", "remaining", "failed", "verification",

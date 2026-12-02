@@ -8,6 +8,8 @@ python tools/project_memory.py --json active
 
 Exit codes: `0` = success, `2` = input/state/execution error.
 
+When using `--memory` from outside a linked project, provide `--project` for source verification. A store that has observed multiple project roots cannot infer the intended worktree from its last access. An unconfirmed read preserves the stored revision and temporarily withholds the verified badge.
+
 ## Task Lifecycle
 
 ```bash
@@ -37,6 +39,14 @@ python tools/project_memory.py finish <task-id> --status completed --summary "Fi
 python tools/project_memory.py release <task-id>
 ```
 
+Codex-owned tasks require `executed`, `affected_files`, `tests`, `failures`, and `remaining`. Use a UTF-8 JSON result file, or supply all flags, including explicit empty strings for empty lists:
+
+```bash
+python tools/project_memory.py finish <task-id> --status completed --summary "Completed the read-only review" --tags review --executed "Inspected the supplied files" --affected-files "" --tests "Not run" --failures "" --remaining ""
+```
+
+Record the actual outcome; the summary and test text do not grant technical verification. `handoff --inspect` is read-only and rejects `--file`, `--data`, and `--stdin`. Archived tasks reject new checkpoints.
+
 ## Cross-AI Handoff & Takeover
 
 ```bash
@@ -62,9 +72,13 @@ python tools/project_memory.py dedup --file record.json
 python tools/project_memory.py update <8-char-id> --revision 1 --data '{"summary": "Updated summary"}'
 
 # Archive/deprecate a record (preserves Git history)
-python tools/project_memory.py archive <8-char-id> --status deprecated
+python tools/project_memory.py archive <8-char-id> --revision <current-revision>
 
 # Track referenced project files for drift
 python tools/project_memory.py sources check --apply
-python tools/project_memory.py sources scan --apply
+python tools/project_memory.py sources scan docs --apply
 ```
+
+## Installed-package diagnostics
+
+`python -m xpm.selftest` runs four small checks in disposable fixtures. `codex test` runs the same shipped checks from a linked project. These diagnose installation and core lifecycle behavior; run `python -m unittest discover -s tests -v` from the source distribution for the complete regression suite.

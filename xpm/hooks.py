@@ -12,6 +12,7 @@ from .core import Memory
 from .governor import (BUDGETS, EXPLICIT, frame, prior_task, read_required, recovery_fragments,
                        reserve, save_frame, select_tier, simple_readonly, unread_requirements)
 from .install import locate
+from .persistence import suppressed
 from .registry import check_dependencies
 from .search import clip, weight
 from .storage import Error, atomic, json_text, now, process_lock, safe_text, transaction, uid
@@ -143,16 +144,20 @@ def _knowledge(memory, hits, limit=4):
     return parts
 
 
-def _issue(memory, session, turn, name, task, budget, parts, simulated, reservations, *, repeat=False):
-    generation = frame(memory, session)["generation"]
-    batch = reserve(memory, session, turn, generation, task, name, budget, parts, simulated=simulated, repeat=repeat)
+def _issue(memory, session, turn, name, task, budget, parts, simulated, reservations, *,
+           repeat=False, replay_key=None, generation=None):
+    generation = generation or frame(memory, session)["generation"]
+    # Use the generation that supplied the recovery fragments.
+    batch = reserve(memory, session, turn, generation, task, name, budget, parts, simulated=simulated,
+                    repeat=repeat, replay_key=replay_key)
     if batch["text"]:
         reservations.append(batch["finalize"])
         return additional(name, batch["text"])
     return {}
 
 
-def _prompt_context(memory, state, prompt, simulated, reservations):
+def _prompt_context(memory, state, request, event_id, simulated, reservations):
+    prompt = request["original_request"]
     parent = memory.task(state["parent"]) if state["parent"] else None
     tier = select_tier(prompt, parent, state["session"])
     budget = BUDGETS[tier]
@@ -168,7 +173,19 @@ def _prompt_context(memory, state, prompt, simulated, reservations):
             generation = frame(memory, state["session"])["generation"]
             read_required(memory, state["session"], generation, requests)
     return _issue(memory, state["session"], state["turn"], "UserPromptSubmit", state["id"], budget, parts,
-                  simulated, reservations, repeat=bool(EXPLICIT.search(prompt)))
+                  simulated, reservations, repeat=bool(EXPLICIT.search(prompt)),
+                  replay_key=event_id or request["request_hash"])
+
+
+def _compact_key(session, event_id):
+    return "compact-event:" + json_text([session, event_id]) if event_id else None
+
+
+def _save_compaction(memory, session, change, key):
+    with transaction(memory.state):
+        save_frame(memory, session, change)
+        if key:
+            memory.state.execute("INSERT OR IGNORE INTO event_once VALUES(?,?)", (key, change["generation"]))
 
 
 def _handle(memory, event, project, name, session, turn, simulated, reservations):
@@ -196,19 +213,32 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
             memory.observe_prompt(state["id"], prompt)
         if state["memory_status"] == "saved":
             return {}
-        return _prompt_context(memory, state, memory.request(state["id"])["original_request"], simulated, reservations)
+        return _prompt_context(memory, state, memory.request(state["id"]),
+                               text_field(event, "event_id"), simulated, reservations)
     if name == "SessionStart":
         if memory.pending.exists():
             memory.recover()
         current = [row for row in memory.active(session) if row["agent"] == "codex"]
         if event.get("source") == "compact":
-            change = frame(memory, session)
-            if not change.get("task"):
-                if not current:
+            with process_lock(memory.runtime / "compact.lock"):
+                change = frame(memory, session)
+                event_id = text_field(event, "event_id")
+                key = _compact_key(session, event_id)
+                seen = memory.state.execute("SELECT data FROM event_once WHERE key=?", (key,)).fetchone() if key else None
+                if seen and seen[0] != change["generation"]:
                     return {}
-                change = {"generation": uid(), "task": current[0]["id"], "turn": current[0]["turn"],
-                          "at": time.time(), "phase": "post"}
-                save_frame(memory, session, change)
+                latest = state or (current[0] if current else None)
+                different_event = bool(event_id and change.get("event_id") and change["event_id"] != event_id)
+                different_turn = bool(latest and change.get("task") != latest["id"])
+                if not seen and (not change.get("task") or different_event or different_turn):
+                    if not latest:
+                        return {}
+                    change = {"generation": uid(), "task": latest["id"], "turn": latest["turn"],
+                              "event_id": event_id, "at": time.time(), "phase": "post"}
+                    _save_compaction(memory, session, change, key)
+                elif key and not seen:
+                    change["event_id"] = event_id
+                    _save_compaction(memory, session, change, key)
             task = memory.task(change["task"])
             memory.refresh_loaded(session, task["cwd"])
             budget = BUDGETS["compact"]
@@ -222,7 +252,8 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
                                       project_root=task["cwd"])
             invalidations = memory.pending_invalidations(session)
             return _issue(memory, session, task["turn"], name, task["id"], budget,
-                          invalidations + parts + _knowledge(memory, hits), simulated, reservations)
+                          invalidations + parts + _knowledge(memory, hits), simulated, reservations,
+                          generation=change["generation"])
         if event.get("source") == "resume" and current and current[0]["status"] in {"interrupted", "paused", "blocked"}:
             task = current[0]
             memory.refresh_loaded(session, task["cwd"])
@@ -300,13 +331,16 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
         event_id = text_field(event, "event_id")
         with process_lock(memory.runtime / "compact.lock"):
             last = frame(memory, session)
+            key = _compact_key(session, event_id)
+            if key and memory.state.execute("SELECT 1 FROM event_once WHERE key=?", (key,)).fetchone():
+                return {}
             if last.get("task") == state["id"] and (
                     (bool(event_id) and last.get("event_id") == event_id) or
                     (not event_id and last.get("phase") == "pre" and time.time() - last["at"] < 90)):
                 return {}
             memory.checkpoint(state["id"], {"trigger": "pre-compact", "needs_review": True})
-            save_frame(memory, session, {"generation": uid(), "task": state["id"], "turn": turn,
-                                         "event_id": event_id, "phase": "pre", "at": time.time()})
+            _save_compaction(memory, session, {"generation": uid(), "task": state["id"], "turn": turn,
+                                               "event_id": event_id, "phase": "pre", "at": time.time()}, key)
         return {}
     if name == "PostCompact" and state:
         with process_lock(memory.runtime / "compact.lock"):
@@ -314,7 +348,11 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
             if last.get("task") == state["id"] and last.get("phase") == "pre":
                 event_id = text_field(event, "event_id")
                 if not event_id or not last.get("event_id") or last["event_id"] == event_id:
-                    save_frame(memory, session, {**last, "phase": "post"})
+                    key = _compact_key(session, event_id)
+                    seen = memory.state.execute("SELECT data FROM event_once WHERE key=?", (key,)).fetchone() if key else None
+                    if not seen or seen[0] == last["generation"]:
+                        _save_compaction(memory, session, {**last, "phase": "post",
+                                          "event_id": event_id or last.get("event_id")}, key)
         return {}
     if name == "Stop":
         if not state:
@@ -443,7 +481,20 @@ def config_identity(project):
         return ""
 
 
+def _suppressed(root, event):
+    prompt = event.get("prompt") if event.get("hook_event_name") == "UserPromptSubmit" else None
+    return suppressed(root, "codex", event.get("session_id"), event.get("turn_id"), prompt)
+
+
 def dispatch(memory, event, project=None, simulated=False, emit=None):
+    if _suppressed(memory.root, event):
+        if emit:
+            emit({})
+        return {}
+    return _dispatch_allowed(memory, event, project, simulated=simulated, emit=emit)
+
+
+def _dispatch_allowed(memory, event, project, *, simulated, emit):
     started = time.perf_counter()
     name = event.get("hook_event_name")
     if name not in EVENTS:
@@ -510,8 +561,12 @@ def entry(root, project, simulated=False):
                 return
             project = detected_project
         name = event.get("hook_event_name")
+        if _suppressed(root, event):
+            print("{}")
+            return
         with Memory(root, needs_index=name not in LIGHT) as memory:
-            dispatch(memory, event, project, simulated=simulated, emit=lambda result: print(json_text(result), flush=True))
+            _dispatch_allowed(memory, event, project, simulated=simulated,
+                              emit=lambda result: print(json_text(result), flush=True))
         return
     except (Error, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
         warning = "XPM Hook 无法完成。请运行 codex doctor。 " + safe_text(str(exc))[:180]

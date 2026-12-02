@@ -83,7 +83,7 @@ def _format_mtime(st) -> str:
     return datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")
 
 
-def extract_referenced_sources(memory):
+def extract_referenced_sources(memory, project_root=None):
     """Collect workspace file references and any embedded SHA-256 from formal memories."""
     refs = {}
     for rec in memory.records():
@@ -95,7 +95,15 @@ def extract_referenced_sources(memory):
             sha = match.group(2).casefold() if match else ""
             if not rel or "://" in rel or re.match(r"^[A-Za-z]:[/\\]", rel):
                 continue
-            rel_posix = Path(rel).as_posix().lstrip("./")
+            if project_root is not None:
+                rel_posix, _ = _normalize_workspace_ref(rel, project_root)
+                if rel_posix is None:
+                    continue
+            else:
+                path = Path(rel)
+                if path.is_absolute() or ".." in path.parts:
+                    continue
+                rel_posix = path.as_posix()
             entry = refs.setdefault(rel_posix, {"memory_ids": [], "recorded_sha256": "", "categories": set()})
             if rec["id"] not in entry["memory_ids"]:
                 entry["memory_ids"].append(rec["id"])
@@ -109,9 +117,11 @@ def check_referenced_sources(memory, project_root: Path, *, apply=False, target=
     """Incrementally verify source_refs of formal memories without scanning/hashing large asset trees."""
     project_root = Path(project_root).resolve()
     setup_registry(memory.state)
-    refs = extract_referenced_sources(memory)
+    refs = extract_referenced_sources(memory, project_root)
     if target:
-        norm_target = Path(target).as_posix().lstrip("./")
+        norm_target, _ = _normalize_workspace_ref(str(target), project_root)
+        if not norm_target:
+            raise Error(f"无效的项目源文件: {target}")
         refs = {k: v for k, v in refs.items() if k == norm_target or k.endswith("/" + norm_target)}
         if not refs:
             fp = (project_root / norm_target)
@@ -177,9 +187,9 @@ def check_referenced_sources(memory, project_root: Path, *, apply=False, target=
         expected_sha = (prev["sha256"] if prev else "") or info["recorded_sha256"]
         changed = False
         if prev:
-            if do_hash and prev["sha256"] and prev["sha256"] != sha:
+            if do_hash and expected_sha and expected_sha != sha:
                 changed = True
-            elif not do_hash and (prev["size_bytes"] != st.st_size or prev["mtime"] != mtime):
+            elif (not do_hash or not expected_sha) and (prev["size_bytes"] != st.st_size or prev["mtime"] != mtime):
                 changed = True
         elif do_hash and info["recorded_sha256"] and info["recorded_sha256"] != sha:
             changed = True
@@ -225,10 +235,15 @@ def check_referenced_sources(memory, project_root: Path, *, apply=False, target=
                     ))
         else:
             summary["unchanged"] += 1
-            if apply and prev and (merged_ids != json.loads(prev["memory_ids"]) or (do_hash and not prev["sha256"])):
+            if apply and prev and (prev["status"] == "missing" or
+                                   merged_ids != json.loads(prev["memory_ids"]) or (do_hash and not prev["sha256"])):
+                status = prev["status"]
+                if status == "missing":
+                    status = "pending_update" if merged_ids else "pending"
                 ops.append((
-                    "UPDATE source_registry SET sha256=?, memory_ids=?, last_processed=?, notes=? WHERE file_path=?",
-                    (sha, json_text(merged_ids), timestamp, mode_note, rel_posix),
+                    """UPDATE source_registry SET sha256=?, memory_ids=?, last_processed=?, notes=?, status=?,
+                       size_bytes=?, mtime=? WHERE file_path=?""",
+                    (sha, json_text(merged_ids), timestamp, mode_note, status, st.st_size, mtime, rel_posix),
                 ))
 
     if apply and ops:
@@ -307,6 +322,13 @@ def scan_doc_sources(memory, root: Path, *, apply=False, project_root: Path | No
                     ))
             else:
                 summary["unchanged"] += 1
+                if apply and prev["status"] == "missing":
+                    status = "pending_update" if json.loads(prev["memory_ids"]) else "pending"
+                    ops.append((
+                        """UPDATE source_registry SET status=?, size_bytes=?, mtime=?, last_processed=?,
+                           notes='doc_scan' WHERE file_path=?""",
+                        (status, st.st_size, mtime, timestamp, rel),
+                    ))
 
     if apply and ops:
         with transaction(memory.state):
@@ -339,7 +361,7 @@ def list_sources(memory, *, scope=None, status=None, limit=200):
 
 def link_source_memory(memory, path_or_id: str, memory_id: str, *, status="imported"):
     setup_registry(memory.state)
-    norm_path = Path(path_or_id).as_posix().lstrip("./")
+    norm_path = Path(path_or_id).as_posix()
     row = memory.state.execute(
         "SELECT * FROM source_registry WHERE source_id=? OR file_path=?",
         (path_or_id, norm_path),
@@ -485,9 +507,12 @@ def check_dependencies(memory, project_root: Path, *, apply=False, target=None, 
         clauses.append("memory_id IN (" + ",".join("?" for _ in mids) + ")")
         params.extend(mids)
     if target:
-        norm_t = Path(target).as_posix().lstrip("./")
-        clauses.append("(file_path=? OR file_path LIKE ?)")
-        params.extend([norm_t, "%/" + norm_t])
+        norm_t, _ = _normalize_workspace_ref(str(target), project_root)
+        if not norm_t:
+            raise Error(f"无效的项目源文件: {target}")
+        clauses.append("(file_path=? OR substr(file_path, -length(?))=?)")
+        suffix = "/" + norm_t
+        params.extend([norm_t, suffix, suffix])
     elif changed_files is not None:
         rels = []
         for p in changed_files:
@@ -541,15 +566,13 @@ def check_dependencies(memory, project_root: Path, *, apply=False, target=None, 
             st = fp.stat()
             mtime = _format_mtime(st)
             lightweight = _is_lightweight_doc(fp, st.st_size)
-            if lightweight or (verify_binary and target):
-                cur_sha = file_sha256(fp)
-                if dep["sha256"] and cur_sha != dep["sha256"]:
-                    new_dep_status = "changed"
-                    reason = "source_changed"
+            if dep["sha256"] and (lightweight or (verify_binary and target)):
+                changed = file_sha256(fp) != dep["sha256"]
             else:
-                if dep["size_bytes"] != st.st_size or dep["mtime"] != mtime:
-                    new_dep_status = "changed"
-                    reason = "source_changed"
+                changed = dep["size_bytes"] != st.st_size or dep["mtime"] != mtime
+            if changed:
+                new_dep_status = "changed"
+                reason = "source_changed"
 
         if new_dep_status != "valid":
             dep_updates.append((new_dep_status, dep["memory_id"], dep["revision"], rel))

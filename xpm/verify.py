@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 from .registry import EXCLUDED_DIRS, _format_mtime, _is_lightweight_doc, file_sha256
 from .storage import Error, atomic, git_value, json_text, now, safe_text, transaction, uid
@@ -332,18 +333,66 @@ class CommandValidator(BaseValidator):
         }
 
 
+def _positive_unittest_result(counts):
+    return (isinstance(counts, dict) and counts.get("successful_run") is True
+            and type(counts.get("tests_run")) is int and type(counts.get("successes")) is int
+            and 0 < counts["successes"] <= counts["tests_run"])
+
+
+def _unittest_executed(log_text, command=()):
+    # New evidence stores the runner's separate result and the captured test
+    # output in a single hashed envelope. Test stdout is never a result field.
+    try:
+        log = json.loads(log_text)
+    except ValueError:
+        log = None
+    if isinstance(log, dict):
+        return log.get("format") == "xpm-unittest-1" and _positive_unittest_result(log.get("result"))
+
+    # Historical text logs have no independent result channel. Require a real
+    # final summary; do not infer successes by subtracting skipped subtests.
+    footer = re.search(r"^-{10,}\nRan (\d+) tests? in [^\n]+\n\s*OK(?: \(([^\n)]*)\))?\s*\Z",
+                       log_text, re.MULTILINE)
+    if not footer or int(footer[1]) == 0:
+        return False
+    if not footer[2]:
+        return True
+    if any(arg == "--quiet" or re.fullmatch(r"-[a-zA-Z]*q[a-zA-Z]*", arg) for arg in command):
+        return False
+    details = log_text[:footer.start()].rstrip()
+    # The standard progress display emits one dot per addSuccess callback.
+    progress = re.search(r"^([.sx]+)$", details.split("\n")[-1])
+    if progress:
+        return "." in progress[1]
+    verbose = any(arg == "--verbose" or re.fullmatch(r"-[a-zA-Z]*v[a-zA-Z]*", arg) for arg in command)
+    return verbose and re.search(r"^.+ \.\.\. ok$", details, re.MULTILINE) is not None
+
+
 class PythonUnittestValidator(CommandValidator):
     validator_id = "python_unittest"
     verification_type = "unit_test"
 
     def run(self, project_root: Path, policy_cfg: dict) -> dict:
         cmd = policy_cfg.get("command") or [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
-        if not isinstance(cmd, list) or len(cmd) < 3 or cmd[1:3] != ["-m", "unittest"]:
+        if (not isinstance(cmd, list) or not all(isinstance(arg, str) for arg in cmd)
+                or cmd[1:3] != ["-m", "unittest"]
+                or (cmd[0] != sys.executable and not re.fullmatch(
+                    r"(?:python(?:[0-9]+(?:\.[0-9]+)*)?|py)(?:\.exe)?", Path(cmd[0]).name, re.IGNORECASE))):
             raise Error("python_unittest requires a real python -m unittest invocation")
-        cmd = [sys.executable, *cmd[1:]]
-        result = super().run(project_root, {**policy_cfg, "command": cmd})
-        match = re.search(r"Ran (\d+) tests?", result["log_text"])
-        if not match or int(match.group(1)) == 0:
+        # Always run our interpreter and the packaged wrapper by absolute path.
+        # Only the approved unittest arguments are forwarded.
+        runner = Path(__file__).resolve().with_name("_unittest_runner.py")
+        with tempfile.TemporaryDirectory(prefix="xpm-unittest-") as directory:
+            report = Path(directory) / "result.json"
+            wrapped = [sys.executable, str(runner), str(report), *cmd[3:]]
+            result = super().run(project_root, {**policy_cfg, "command": wrapped})
+            try:
+                counts = json.loads(report.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                counts = None
+        result["command"] = " ".join([sys.executable, *cmd[1:]])
+        result["log_text"] = json_text({"format": "xpm-unittest-1", "result": counts, "output": result["log_text"]})
+        if not _positive_unittest_result(counts):
             result["outcome"] = "failed"
         return result
 
@@ -555,7 +604,16 @@ def is_evidence_current(memory, project_root: Path, evidence_row: dict, *, mark_
     try:
         branch, commit, fp = compute_state_fingerprint(project_root, evidence_row.get("watched_files") or ())
         log = Path(evidence_row["log_ref"])
-        if not log.is_file() or file_sha256(log) != evidence_row["summary_hash"]:
+        if not log.is_file():
+            return False
+        if evidence_row["validator_id"] == "python_unittest":
+            # Old versions recorded successful all-skipped suites as passed.
+            raw_log = log.read_bytes()
+            if hashlib.sha256(raw_log).hexdigest() != evidence_row["summary_hash"]:
+                return False
+            if not _unittest_executed(raw_log.decode("utf-8"), policy.get("command") or ()):
+                return False
+        elif file_sha256(log) != evidence_row["summary_hash"]:
             return False
     except (Error, OSError, ValueError):
         return False
