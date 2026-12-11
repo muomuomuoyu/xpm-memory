@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-11
+
+- Save an optional default retrieval scope on tasks. Task-bound retrieval and new rounds linked to a scoped task reuse it, including agent takeover and compaction recovery.
+- Handle history retrieval across all scopes and preserve explicitly scoped history queries that do not use task state.
+
 ## [0.2.0] - 2026-12-02
 
 - First stable release for core project memory and CLI use. Live Codex CLI acceptance covers Windows, including resource conflicts, opt-out, compaction recovery and interruption.

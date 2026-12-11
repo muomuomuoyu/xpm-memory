@@ -13,7 +13,7 @@ XPM is AI-agnostic software engineering infrastructure designed for large-scale 
 
 A fresh agent with project access can recover the task and load the context it needs to continue.
 
-[**v0.2.0**](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0) is the first stable release for the core and CLI. It includes a generic CLI workflow and Windows live acceptance for Codex CLI hooks. See [platform integration](#platform-integration) for the scope of each.
+[**v0.3.0**](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0) adds a persistent default retrieval scope for tasks. The generic CLI supports the full handoff workflow. Windows live acceptance for Codex CLI hooks was recorded in v0.2.0, with details under [platform integration](#platform-integration).
 
 ## AI agent hot-swapping
 
@@ -158,7 +158,7 @@ The Governor budgets estimated injected context per turn. The Ledger tracks emit
 
 ## Quick start
 
-Requires **Python 3.10+** with SQLite and **Git 2.42+**. From the source checkout, run `python -m pip install .`. To invoke the CLI from source without installation, run `python -m xpm.cli --help`. A wheel and upgrade instructions are available from the [release](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0) and [installation guide](docs/installation.md).
+Requires **Python 3.10+** with SQLite and **Git 2.42+**. From the source checkout, run `python -m pip install .`. To invoke the CLI from source without installation, run `python -m xpm.cli --help`. A wheel and upgrade instructions are available from the [release](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0) and [installation guide](docs/installation.md).
 
 In a scratch directory, create and link a fictional project. Keep the memory worktree and runtime outside the project directory.
 
@@ -198,6 +198,8 @@ python tools/project_memory.py finish TASK_ID --status completed --summary "Revi
 
 Use the [fictional rate limiter design](examples/demo-project/docs/rate-limiter.md) as the subject of the review. For seeded examples, see the [fictional demo](examples/demo-project/README.md) and [seeding script](examples/seed_demo.py). See [CLI usage](docs/usage.md) for claiming files, continuing archived rounds, and inspecting task records.
 
+Use `begin --scope NAME` to save a default retrieval scope. Task-bound retrieval, takeover and linked rounds reuse the recorded scope. See [task-scoped retrieval](docs/usage.md#task-scoped-retrieval).
+
 ## Benchmarks and verification
 
 - **Release verification.** The [v0.2.0 release](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0) records 113 source regressions and four installed-wheel self-tests. Its [12-job CI matrix](https://github.com/muomuomuoyu/xpm-memory/actions/runs/46873357250) passed on Windows, Linux and macOS with Python 3.10–3.13. Native client evidence is listed separately under [platform integration](#platform-integration).
@@ -206,7 +208,7 @@ Use the [fictional rate limiter design](examples/demo-project/docs/rate-limiter.
 
 ## Limitations and roadmap
 
-- **Local coordination.** The CLI and hooks coordinate participating tools through a shared local runtime. Distributed scheduling, cross-cloud state synchronization, and autonomous team orchestration are outside v0.2.0.
+- **Local coordination.** The CLI and hooks coordinate participating tools through a shared local runtime. Distributed scheduling, cross-cloud state synchronization, and autonomous team orchestration are outside v0.3.0.
 - **Evidence scope.** Operator enrollment and evidence checks operate within the local trust boundary. Processes with the same filesystem privileges can alter local state. Unity, Blender, Maven, and JavaScript/TypeScript verification adapters are simulated stubs whose evidence cannot pass acceptance.
 - **Open work.** Live Desktop and Antigravity acceptance, heavy dependency and multi-repository workloads, asset snapshots and unsaved-editor-state detection, automatic tuning, and cost attribution still need work. Session-wide hard caps and live pre-request model token caps are unimplemented. See the [feature matrix](docs/FEATURE_MATRIX.md).
 

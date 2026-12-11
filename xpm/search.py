@@ -286,7 +286,7 @@ class Index:
             filters.append("COALESCE(json_extract(d.data,'$.git_branch'),'') IN ('',?)")
             filters.append("COALESCE(json_extract(d.data,'$.git_base_commit'),'') IN ('',?)")
             params.extend([branch, base])
-        where = " AND ".join(filters)
+        where = " AND ".join(filters) or "1=1"
         query_norm = fold_accents(query or "")
         domain, preferred_cats, excluded_cats, raw_tokens, conditional_rules = infer_domain_policy(
             query or "", getattr(self, "profiles", None)

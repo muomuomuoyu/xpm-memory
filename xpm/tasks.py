@@ -16,6 +16,13 @@ TERMINAL = {"completed", "failed", "cancelled"}
 RECOVERABLE = {"blocked", "paused", "interrupted", "awaiting_user"}
 
 
+def _task_result(row):
+    state = dict(row)
+    if not state["context_scope"]:
+        del state["context_scope"]
+    return state
+
+
 class Tasks:
     def setup_tasks(self):
         version = self.state.execute("PRAGMA user_version").fetchone()[0]
@@ -69,7 +76,7 @@ class Tasks:
         setup_verification(self.state)
         columns = {"turn_status": "registered", "verification_status": "not_tested",
                    "visual_acceptance_status": "not_reviewed", "user_acceptance_status": "pending",
-                   "artifact_status": "unknown"}
+                   "artifact_status": "unknown", "context_scope": ""}
         known = {row[1] for row in self.state.execute("PRAGMA table_info(tasks)")}
         if columns.keys() - known:
             with transaction(self.state):
@@ -88,7 +95,7 @@ class Tasks:
         row = self.state.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
         if row is None:
             raise Error(f"找不到任务 {task}")
-        return dict(row)
+        return _task_result(row)
 
     def find_turn(self, session, turn):
         if not session or not turn:
@@ -98,23 +105,28 @@ class Tasks:
         if row is None:
             alias = self.state.execute("SELECT task FROM turn_alias WHERE session=? AND turn=?", (session, turn)).fetchone()
             return self.task(alias[0]) if alias else None
-        return dict(row)
+        return _task_result(row)
 
     def begin(self, goal, *, agent="manual", session=None, turn=None, cwd=None, instance=None, pid=None,
-              parent=None, category=None, budget=800, execute_search=True, original=None, request_source=None):
+              parent=None, category=None, scope=None, budget=800, execute_search=True,
+              original=None, request_source=None):
         self._ensure_readable()
         if not isinstance(goal, str) or not goal.strip():
             raise Error("任务目标不能为空")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", agent):
             raise Error("无效的 Agent ID")
+        if scope is not None:
+            if not isinstance(scope, str) or not scope.strip():
+                raise Error("任务检索范围须为非空字符串")
+            reject_sensitive(scope)
         task_id = uid()
         session, turn = safe_text(session or uid()), safe_text(turn or uid())
         original_text = original if original is not None else goal
         goal = clip(safe_text(goal.strip()), 650)
         cwd = str(Path(cwd or Path.cwd()).resolve())
         reject_sensitive(cwd)
-        if parent:
-            self.task(parent)
+        parent_state = self.task(parent) if parent else {}
+        context_scope = scope if scope is not None else parent_state.get("context_scope", "")
         existing = self.state.execute("SELECT * FROM tasks WHERE agent=? AND session=? AND turn=?", (agent, session, turn)).fetchone()
         if existing is None:
             branch = git_value(cwd, "branch", "--show-current")
@@ -122,17 +134,20 @@ class Tasks:
             started = now()
             with transaction(self.state):
                 self.state.execute("""INSERT OR IGNORE INTO tasks
-                    (id,agent,session,turn,goal,cwd,branch,base_commit,instance,pid,parent,status,created,updated,retrieval,memory_status)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (id,agent,session,turn,goal,cwd,branch,base_commit,instance,pid,parent,status,created,updated,
+                     retrieval,memory_status,context_scope)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (task_id, agent, session, turn, goal, cwd, branch, base, instance or session,
-                     pid, parent, "running", started, started, None, "pending"))
+                     pid, parent, "running", started, started, None, "pending", context_scope))
                 existing = self.state.execute("SELECT * FROM tasks WHERE agent=? AND session=? AND turn=?",
                                               (agent, session, turn)).fetchone()
                 if existing["id"] == task_id:
                     self._insert_request(task_id, original_text, request_source or "cli_summary",
                                          original is not None, parent=parent,
                                          replaces=bool(parent and original and REPLACE_ALL.match(original)))
-        state = dict(existing)
+        if scope is not None and existing["context_scope"] != scope:
+            raise Error("已登记轮次的任务检索范围不能更改")
+        state = _task_result(existing)
         if execute_search:
             state["context"] = self.context(state["goal"], task=state["id"], category=category, budget=budget)
             state["retrieval"] = state["context"]["retrieval_id"]
@@ -212,7 +227,7 @@ class Tasks:
             filters.append("status NOT IN ('completed','failed','cancelled')")
         where = (" WHERE " + " AND ".join(filters)) if filters else ""
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=30)
-        return [dict(row) | {"possibly_interrupted": row["status"] == "running" and
+        return [_task_result(row) | {"possibly_interrupted": row["status"] == "running" and
                              datetime.fromisoformat(row["updated"]) < cutoff}
                 for row in self.state.execute(f"SELECT * FROM tasks{where} ORDER BY updated DESC LIMIT 200", values)]
 

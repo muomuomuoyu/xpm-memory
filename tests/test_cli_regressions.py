@@ -68,5 +68,92 @@ class CliAuditRegressions(unittest.TestCase):
         self.assertEqual("RECOVERY", json.loads(result.stdout)["state"])
 
 
+    def test_scoped_task_retrieval_survives_cli_takeover(self):
+        records = {}
+        for scope, title, body in (
+            ("project", "Gateway retry overview", "Gateway retry policy uses a shared error budget."),
+            ("edge", "Gateway retry at the edge", "Gateway retry uses jitter for outbound edge requests."),
+            ("queue", "Gateway retry in the queue", "Gateway retry schedules deferred work for an unacknowledged message."),
+        ):
+            records[scope] = self.memory.add({"title": title, "summary": body, "body": body, "scope": scope,
+                                              "category": "01_architecture"})["id"]
+
+        def run(*args, expected=0):
+            response = self.cli(*args)
+            self.assertEqual(expected, response.returncode, response.stderr)
+            return json.loads(response.stdout) if expected == 0 else None
+
+        def ids(results):
+            return {hit["id"] for hit in results}
+
+        edge_results = {records["edge"], records["project"]}
+        initial = run("begin", "Gateway retry", "--scope", "edge", "--session", "first", "--turn", "one")
+        task = initial["id"]
+        self.assertEqual("edge", initial["context_scope"])
+        self.assertEqual(edge_results, ids(initial["context"]["results"]))
+        replay = run("begin", "Gateway retry", "--session", "first", "--turn", "one")
+        self.assertEqual(task, replay["id"])
+        self.assertEqual("edge", run("handoff", task, "--inspect")["task"]["context_scope"])
+        run("begin", "Gateway retry", "--scope", "queue", "--session", "first", "--turn", "one", expected=2)
+
+        run("pause", task)
+        successor = run("takeover", task, "--agent", "manual", "--session", "second", "--reason", "Continue",
+                        "--confirm-stopped")
+        self.assertEqual(task, successor["id"])
+        self.assertEqual(edge_results, ids(run("search", "--task", task)))
+        self.assertEqual({records["queue"], records["project"]}, ids(
+            run("context", "--task", task, "--scope", "queue")["results"]))
+        self.assertEqual(set(records.values()), ids(run("context", "--task", task, "--scope", "all")["results"]))
+        self.assertEqual(edge_results, ids(run("context", "--task", task)["results"]))
+
+        run("finish", task, "--status", "completed", "--summary", "Completed a fictional review", "--tags", "review")
+        continued = run("takeover", task, "--agent", "manual", "--session", "third", "--reason", "Continue",
+                        "--confirm-stopped")["task"]
+        self.assertNotEqual(task, continued["id"])
+        self.assertEqual("edge", continued["context_scope"])
+        self.assertEqual(edge_results, ids(continued["context"]["results"]))
+
+    def test_unscoped_task_keeps_project_lookup_and_response_shape(self):
+        row = self.memory.add({"title": "Shared gateway retry", "summary": "Shared default for a fictional gateway",
+                               "body": "The project has retry defaults.", "category": "01_architecture"})
+        self.memory.add({"title": "Gateway retry edge module", "summary": "Independent edge socket details",
+                         "body": "The edge module has different retry defaults.", "category": "01_architecture",
+                         "scope": "edge"})
+        result = self.cli("begin", "Gateway retry", "--session", "unscoped")
+        self.assertEqual(0, result.returncode, result.stderr)
+        task = json.loads(result.stdout)
+        self.assertNotIn("context_scope", task)
+        self.assertEqual([row["id"]], [hit["id"] for hit in task["context"]["results"]])
+
+    def test_all_scope_task_can_search_history(self):
+        records = set()
+        for scope, status in (("project", "unverified"), ("edge", "deprecated")):
+            title = f"Gateway retry policy {scope}"
+            row = self.memory.add({"title": title, "summary": title, "body": title,
+                                   "category": "01_architecture", "scope": scope, "status": status})
+            records.add(row["id"])
+        task = self.memory.begin("Gateway retry", cwd=self.project, scope="all")["id"]
+
+        for command in ("search", "context"):
+            with self.subTest(command=command):
+                response = self.cli(command, "--task", task, "--history")
+                self.assertEqual(0, response.returncode, response.stderr)
+                result = json.loads(response.stdout)
+                if command == "context":
+                    result = result["results"]
+                self.assertEqual(records, {hit["id"] for hit in result})
+
+        with Memory(self.root, fallback=True) as fallback:
+            results = fallback.context("Gateway retry", task=task, history=True)["results"]
+            self.assertEqual(records, {hit["id"] for hit in results})
+
+    def test_explicit_history_query_accepts_stale_task_hint(self):
+        row = self.memory.add({"title": "Shared gateway retry", "summary": "Recorded retry policy",
+                               "body": "The project has retry defaults.", "category": "01_architecture"})
+        response = self.cli("search", "Gateway retry", "--scope", "project", "--history",
+                            "--task", "00000000-0000-0000-0000-000000000001")
+        self.assertEqual(0, response.returncode, response.stderr)
+        self.assertEqual([row["id"]], [record["id"] for record in json.loads(response.stdout)])
+
 if __name__ == "__main__":
     unittest.main()
