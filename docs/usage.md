@@ -49,15 +49,29 @@ Record the actual outcome; the summary and test text do not grant technical veri
 
 ## Cross-AI Handoff & Takeover
 
-```bash
-# Inspect active tasks and handoff metadata
-python tools/project_memory.py active
-python tools/project_memory.py handoff <task-id> --inspect
+Before stopping an open task, save a checkpoint with progress and next steps, publish a handoff, and pause:
 
-# Confirm old process stopped, then take over from another AI agent
-python tools/project_memory.py recover --task <task-id> --confirm-stopped
-python tools/project_memory.py takeover <task-id> --agent antigravity --session <session-id> --reason "Continue verification" --confirm-stopped
+```bash
+python tools/project_memory.py checkpoint TASK_ID --completed "Reviewed request routing" --remaining "Review refill edge cases"
+python tools/project_memory.py handoff TASK_ID
+python tools/project_memory.py pause TASK_ID
 ```
+
+From a fresh session in the linked project, inspect the task and compare its recorded Git baseline with the intended checkout. Review its claims and confirm independently that the previous agent and its tools have stopped. The flag records that confirmation. It does not stop any process.
+
+```bash
+python tools/project_memory.py active
+python tools/project_memory.py handoff TASK_ID --inspect
+python tools/project_memory.py rules
+python tools/project_memory.py locks --task TASK_ID
+python tools/project_memory.py recover --task TASK_ID --confirm-stopped
+python tools/project_memory.py takeover TASK_ID --agent review-agent --session new-session --reason "Continue verification" --confirm-stopped
+python tools/project_memory.py context --task TASK_ID
+```
+
+Replace `TASK_ID` with the task's actual ID. The recovery command can reconcile a pending memory transaction, mark a still-running task as interrupted, and mark its previously running tool records as unknown. Review their actual effects before resuming the work.
+
+For an already archived round with a receipt, inspect the previous round and resolve outstanding tools and claims first. Skip the task-recovery command above for that archived ID. `takeover` creates a linked round and returns a new task ID. Use the new ID for `context` and subsequent commands.
 
 ## Knowledge Maintenance
 

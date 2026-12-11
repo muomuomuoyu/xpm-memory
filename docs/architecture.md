@@ -1,50 +1,39 @@
-# Architecture & Feature Implementation Matrix
+# XPM system architecture
 
-## System Overview
+XPM persists engineering state across changes of agent, model, or session. AI clients and human developers work through the CLI or a platform adapter. They continue to use their existing editor, Git repository and CI/CD for the actual source, assets, tests and build outputs.
 
-XPM separates **durable knowledge**, **search indexing**, and **runtime coordination** into three isolated layers:
+## State and storage
 
-1. **Git Memory Worktree (`.memory/`)**:
-   - Stores formal knowledge (`chapters/`, `decisions/`, `failures/`), `sessions/`, `handoffs/`, `conflicts/`, `rules/`, `book/` category indexes, and `CONFIG.json` / `TAXONOMY.json` / `ALIASES.json` / `PROFILES.json`.
-   - Every formal write is committed atomically on the `project-memory` branch.
-2. **Rebuildable Search Index (`index.sqlite3`)**:
-   - SQLite FTS5 virtual table (`fts`) + `docs` metadata table (`INDEX_VERSION = 3`).
-   - Automatically falls back to token-matching if SQLite FTS5 is unavailable.
-   - Can be discarded and rebuilt anytime via `xpm rebuild`.
-3. **Runtime State & Context Ledger (`state.sqlite3`, `pending.json`, `writer.lock`)**:
-   - Tracks tasks, turns, user request revisions (`requests`), context injections (`context_ledger`), resource locks (`locks`), tool evidence, receipts (`receipts`), and hook audit logs (`hook_audit`).
-   - `pending.json` acts as a write-ahead recovery journal for Git + SQLite commits.
+| Layer | Responsibility |
+| --- | --- |
+| Integration | The generic `xpm` CLI and generated `AGENTS.md` protocol expose project operations. Native hooks invoke those operations on supported client events. See [platform coverage](platforms.md). |
+| Engineering state | The core tracks task ownership, requests, checkpoints, claims, source validity, verification evidence and context delivery attempts. The team assigns and schedules tasks. |
+| Git memory worktree | `.memory/` contains durable Markdown records, rules, configuration, and session and handoff archives on the `project-memory` branch. Revisions and receipts can be traced through Git. |
+| Search index | `index.sqlite3` indexes durable records and can be rebuilt with `xpm rebuild`. FTS5 has an automatic token-matching fallback. |
+| Runtime ledger | `state.sqlite3` holds operational state including active tasks, `user_requests`, `checkpoints`, `resources`, `context_ledger`, verification evidence and receipts. The runtime belongs to the project and has its own lifecycle. |
+| Transaction recovery | `pending.json` records recoverable writes that span Git and SQLite. Process locks serialize publication and lifecycle changes. `xpm recover` reconciles incomplete transactions. |
 
-## Module Layout
+The default setup links a project to its memory worktree and runtime via the generated local configuration. Successors need access to the intended project checkout, memory worktree and corresponding runtime. A rebuilt search index cannot restore the runtime ledger.
+
+## Controlled handoff
+
+The outgoing participant records a checkpoint and can publish a handoff. A successor inspects the task, source baseline and claims. After confirming that work and tools have stopped, an operator or successor can recover the task and transfer ownership. A resumed archived task starts a linked round after the prior round's tools and claims are resolved. See the [handoff procedure](usage.md#cross-ai-handoff--takeover).
+
+Claims govern declared resources through the CLI and supported hook paths. They are advisory for processes that write directly to the project outside those paths. The current runtime coordinates local processes.
+
+## Module layout
 
 | Module | Responsibility |
-|---|---|
-| `xpm/core.py` | `Memory` facade: `add`, `update`, `read`, `archive`, `dedup`, `compact`, `rebuild`, `validate`, `recover` |
-| `xpm/storage.py` | Record schema (`KINDS`, `STATES`, `PROVENANCE_TYPES`), Markdown frontmatter serialization, process locking, Git helpers, sensitive-data rejection |
-| `xpm/search.py` | `Index`: bilingual tokenization, `ALIASES.json` expansion, `PROFILES.json` module isolation, FTS5/BM25 + fallback ranking, duplicate detection |
-| `xpm/tasks.py` | `Tasks`: `begin`, `context`, `checkpoint`, `finish`, `handoff`, `takeover`, `claim`, `release`, `run`, `verify_receipt` |
-| `xpm/governor.py` | Context Governor & Context Ledger: turn/session budgets, `L0`-`L3` tiering, cross-hook deduplication, request chunking, usage import |
-| `xpm/hooks.py` | Codex 11-event hook dispatcher (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact`, `PostCompact`, `Stop`, `Interrupt`, `SessionEnd`, `SubagentStart`, `SubagentStop`) |
-| `xpm/agy_hook.py` | Antigravity lifecycle hook adapter (`PreInvocation`, `SessionStart`, `Stop`) with opt-out detection |
-| `xpm/registry.py` | Lightweight source registry (`sources check`, `sources scan`, `sources link`) skipping large binaries |
-| `xpm/install.py` | `initialize`, `link`, `locate`, `configure_hooks`, `update_agents`, built-in `software` and `gamedev` profiles |
-| `xpm/native.py` | Read-only Codex `app-server` hook discovery (`hooks/list`) |
-| `xpm/cli.py` | Unified CLI entry point (`xpm`) |
+| --- | --- |
+| `xpm/core.py` | Record lifecycle, revisions, dependency-aware retrieval, Git publication, recovery and index rebuild |
+| `xpm/storage.py` | Record schema, Markdown serialization, process locking, Git helpers and sensitive-data rejection |
+| `xpm/search.py` | Search index, term matching, FTS5, alias expansion, module profiles and duplicate detection |
+| `xpm/tasks.py` | Task lifecycle, handoff, resource claims, tool observations and receipt verification |
+| `xpm/governor.py` | Per-turn injection budgets, context ledger, user request versions, deduplication and usage import |
+| `xpm/registry.py` | Source registry, fingerprints and incremental knowledge dependency checks |
+| `xpm/verify.py` and `xpm/operator.py` | Verification policies, validators, evidence and operator authorization |
+| `xpm/hooks.py` and `xpm/native.py` | Codex event dispatcher and read-only native hook discovery |
+| `xpm/agy_hook.py` | Antigravity lifecycle hook adapter |
+| `xpm/install.py` and `xpm/cli.py` | Initialization, project linking, hook configuration and CLI entry points |
 
-## Feature Implementation Matrix (Verified vs Experimental vs Not Implemented)
-
-| Feature | Status | Evidence / Notes |
-|---|---|---|
-| Markdown + Git Worktree storage & `recover` | **Verified** | Tested in `test_xpm.py`, `test_recovery.py` (including incomplete commit & staged deletion) |
-| SQLite FTS5 hybrid search & fallback | **Verified** | Tested in `test_recovery.py`, `test_xpm_fixes.py`, `benchmark.py` |
-| Configurable `PROFILES.json` module isolation | **Verified** | Tested in `test_xpm_fixes.py` |
-| Context Governor & Context Ledger | **Verified** | Tested in `test_governor.py` & `tests/context_comparison.py` |
-| Multi-process locking, claims & `handoff`/`takeover` | **Verified** | Tested in `test_xpm.py`, `test_recovery.py` |
-| Lightweight Source Registry | **Verified** | Tested in `test_xpm_fixes.py` |
-| Codex 11-event Hook dispatcher (simulated) | **Verified** | Tested in `test_xpm.py`, `test_recovery.py`, `test_governor.py` |
-| Codex CLI native `hooks/list` discovery | **Verified (Discovery)** | `tools/native_verify.py` & `xpm/native.py`; live enforcement requires user `/hooks` trust |
-| Antigravity Hook Adapter (`xpm/agy_hook.py`) | **Verified (Unit)** / **Pending Live App E2E** | Tested in `test_xpm_fixes.py`; live IDE session E2E unverified |
-| Codex Desktop Hook UI | **Experimental** | Config generated; Desktop client review/trigger unverified |
-| DeepSeek Harness native Hooks | **Not Supported by Host** | No native hook interface observed; use CLI + `AGENTS.md` |
-| P1 Asset snapshots / Blender & Unity unsaved-state detection | **Not Implemented** | Planned future work; not included in this release |
-| P2 Automatic parameter tuning / cost attribution | **Not Implemented** | Planned future work; not included in this release |
+The [feature matrix](FEATURE_MATRIX.md) records implementation and verification status. The [Context Governor guide](context-governor.md) describes budget enforcement and accounting.

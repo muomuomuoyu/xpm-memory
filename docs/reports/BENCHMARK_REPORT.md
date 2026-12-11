@@ -1,36 +1,45 @@
-# Benchmark & Resource Consumption Report
+# Benchmark and resource consumption report
 
-**Scope**: Deterministic local payload replay & synthetic SQLite/Git benchmarks in isolated temporary directories. No live model API tokens were consumed (`model_measurements: null`).
+## v0.2.0 baseline
 
-## 1. Three-Group Context Comparison (`tests/context_comparison.py`)
+Reproduced from tag `v0.2.0` (commit `7c6e1bc05ae433aed411aa7d54d407a5c1898bc8`) in temporary synthetic projects on Windows, with CPython 3.13.3, Git 2.52.0.windows.1 and SQLite 3.49.1 with FTS5. Install the package from the source checkout before running the scripts.
 
-8 synthetic records (3 relevant Gateway/Rate-Limiter + 5 unrelated service records), 3 turns + 1 compaction event, 3 critical user constraints:
+```bash
+python -m pip install .
+python tests/context_comparison.py
+python tests/benchmark.py --size 100
+python tests/benchmark.py --size 1000
+```
 
-| Metric | Group A (`no_memory`) | Group B (`traditional_full_load`) | Group C (`xpm_governed`) |
-|---|---:|---:|---:|
-| Context injections | 0 | 4 | 3 |
-| Estimated context tokens (`xpm.search.weight`) | 0 | 3,236 | 407 |
-| Duplicate injection rate | 0.000 | 0.750 | 0.429 |
-| Critical constraint retention rate | 0.000 | 1.000 | 1.000 |
+### Context replay
+
+The deterministic local payload replay uses eight synthetic records, three turns, one compaction event and three critical constraints.
+
+| Metric | No persistent memory | Full-memory loading | XPM-governed retrieval |
+| --- | ---: | ---: | ---: |
+| Injections | 0 | 4 | 3 |
+| Estimated context tokens | 0 | 3,236 | 453 |
+| Critical constraint retention | 0.000 | 1.000 | 1.000 |
 | Retrieval recall | 0.000 | 1.000 | 1.000 |
-| Stop continuation requested | false | false | false |
-| Local execution time (ms) | 0.00 | 6,679.07 | 7,799.85 |
 
-- **Estimated Token Reduction (Group C vs. Group B)**: **87.42%** (Group A's zero-token baseline is never used as a denominator).
+The reduction is **86.0%** against full-memory loading. The replay uses the `xpm.search.weight` heuristic and reports `model_measurements: null`. See the [v0.2.0 CI run](https://github.com/muomuomuoyu/xpm-memory/actions/runs/46873357250) for additional replays. The token comparison measures injected text volume. Local execution time and actual model costs are separate measurements.
 
-## 2. Multi-Scale Performance Benchmarks (`tests/benchmark.py`)
+### Synthetic retrieval and coordination
 
-Measured on Windows, Python 3.13, SQLite FTS5, Git 2.52.0 using synthetic records in isolated temporary worktrees:
+| Metric | 100 records | 1,000 records |
+| --- | ---: | ---: |
+| Full index rebuild | 1.40 s | 12.47 s |
+| Hybrid search median / P95 | 6.08 / 6.86 ms | 7.87 / 8.29 ms |
+| Context assembly median / P95 | 7.10 / 7.82 ms | 8.79 / 9.09 ms |
+| Deduplication check median / P95 | 4.15 / 4.47 ms | 5.55 / 5.74 ms |
+| Checkpoint median / P95 | 2.27 / 2.42 ms | 2.36 / 2.86 ms |
+| Incremental add and Git commit | 928.99 ms | 1,084.40 ms |
+| Simulated `PreToolUse` hook, including Python startup, median / P95 | 115.23 / 138.67 ms | 131.24 / 153.58 ms |
+| Simulated `SessionStart` hook, including Python startup, median / P95 | 113.49 / 138.38 ms | 109.61 / 119.35 ms |
+| Search peak Python allocation (`tracemalloc`) | 85.2 KiB | 84.9 KiB |
 
-| Metric | 100 Records | 1,000 Records |
-|---|---:|---:|
-| Full index rebuild (`index_build_seconds`) | 1.26 s | 11.96 s |
-| Hybrid search median / P95 | 0.88 ms / 1.05 ms | 2.03 ms / 2.43 ms |
-| Context assembly median / P95 | 1.53 ms / 1.58 ms | 2.90 ms / 3.66 ms |
-| Deduplication check median / P95 | 2.56 ms / 2.87 ms | 6.58 ms / 8.06 ms |
-| Checkpoint median / P95 | 2.16 ms / 8.70 ms | 2.29 ms / 2.53 ms |
-| Incremental add + Git commit | 765.10 ms | 943.99 ms |
-| `PreToolUse` hook (incl. Python startup) median / P95 | 99.95 ms / 107.53 ms | 100.45 ms / 104.69 ms |
-| `SessionStart` hook (incl. Python startup) median / P95 | 100.45 ms / 102.63 ms | 97.08 ms / 108.60 ms |
-| Search peak Python allocation (`tracemalloc`) | 68.5 KiB | 68.5 KiB |
-| First search result matches target | true | true |
+The top search result matched the expected record at both sizes. Search and context percentiles summarize 35 local samples per size. The allocation metric covers traced Python allocations during one query. Timings depend on the machine and filesystem. The fixture exercises isolated text retrieval and local operations. Dependency-heavy corpora, distributed coordination and production stress loads require separate evaluation.
+
+## Historical measurements
+
+The [v0.1.0 Windows report](https://github.com/muomuomuoyu/xpm-memory/blob/v0.1.0/docs/reports/BENCHMARK_REPORT.md) records the historical 3,236 versus 407 estimated-token replay and the original 100- and 1,000-record timings. The [v0.2.0a1 Linux takeover report](../INTEGRITY_TAKEOVER.md) records that candidate's historical measurements, including 5.74 ms median and 6.13 ms P95 search latency at 1,000 records. Each report describes its own machine, revision and workload.
