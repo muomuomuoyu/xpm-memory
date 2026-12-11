@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XPM — AI Agent Handoff and Persistent Engineering State</title>
+  <meta name="description" content="XPM (Cross-AI Project Memory) is open-source infrastructure for AI coding agent handoff. Recover tasks, requirements, checkpoints, and evidence in a fresh session.">
+  <link rel="canonical" href="https://muomuomuoyu.github.io/xpm-memory/">
+  <link rel="alternate" hreflang="en" href="https://muomuomuoyu.github.io/xpm-memory/">
+  <link rel="alternate" hreflang="zh-CN" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
+  <link rel="alternate" hreflang="x-default" href="https://muomuomuoyu.github.io/xpm-memory/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="XPM">
+  <meta property="og:title" content="XPM — AI Agent Handoff and Persistent Engineering State">
+  <meta property="og:description" content="XPM (Cross-AI Project Memory) is open-source infrastructure for AI coding agent handoff. Recover tasks, requirements, checkpoints, and evidence in a fresh session.">
+  <meta property="og:url" content="https://muomuomuoyu.github.io/xpm-memory/">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="frame header">
+    <a class="mark" href="./" aria-label="XPM"><span></span>XPM</a>
+    <nav>
+      <a href="https://github.com/muomuomuoyu/xpm-memory#readme">README</a>
+      <a href="zh-cn/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+    </nav>
+  </header>
+  <main id="content" class="frame">
+    <section class="hero">
+      <div>
+        <p class="project-name">Cross-AI Project Memory</p>
+        <h1>Switch AI agents.<br>Resume your task.</h1>
+        <p class="lead">XPM persists engineering state across AI coding agents, models, and sessions. Bring a fresh agent into an existing project with its current requirements, checkpoint, resource claims, and verification evidence.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory">View source on GitHub</a>
+          <a class="button" href="https://github.com/muomuomuoyu/xpm-memory#quick-start">Read the quick start</a>
+        </div>
+      </div>
+      <div class="panel">
+        <p class="panel-label">Task handoff</p>
+        <ol class="timeline">
+          <li><span class="step">01</span><div><strong>Outgoing agent</strong><span>Saves the checkpoint and pauses the task.</span></div></li>
+          <li><span class="step">02</span><div><strong>XPM engineering state</strong><span>Preserves the task, requirements, claims, and evidence.</span></div></li>
+          <li><span class="step">03</span><div><strong>Incoming agent</strong><span>Inspects the checkpoint and takes over from a fresh session.</span></div></li>
+        </ol>
+      </div>
+    </section>
+    <section class="section">
+      <h2>How AI agent hot-swapping works</h2>
+      <ol class="steps">
+        <li><h3>Save progress</h3><p>Record what changed, what remains, and the next step. Publish the handoff and pause the task.</p></li>
+        <li><h3>Confirm a safe transfer</h3><p>Review the Git baseline and outstanding claims. Confirm that the outgoing agent and its tools have stopped.</p></li>
+        <li><h3>Resume in a fresh session</h3><p>Take over the task through the CLI. Load only the rules, checkpoint, and project knowledge needed to continue.</p></li>
+      </ol>
+    </section>
+    <section class="section">
+      <h2>What XPM tracks</h2>
+      <div class="grid">
+        <div><h3>Persistent engineering knowledge</h3><p>A Git worktree stores versioned decisions, rules, and handoff records. SQLite indexes the knowledge for local retrieval.</p></div>
+        <div><h3>Live task state</h3><p>The local runtime tracks ownership, resource claims, checkpoints, and the evidence required for verified acceptance.</p></div>
+      </div>
+    </section>
+    <section class="section integration">
+      <h2>Integration status</h2>
+      <p>The generic CLI is verified. Windows Codex CLI hooks have live acceptance in v0.2.0. Antigravity has adapter tests, with live IDE acceptance pending. A new agent needs access to the project, XPM worktree, and corresponding runtime.</p>
+      <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/docs/platforms.md">See the full platform matrix</a>
+    </section>
+  </main>
+  <footer class="frame footer">
+    <a href="https://github.com/muomuomuoyu/xpm-memory">xpm-memory</a>
+    <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/docs/architecture.md">Architecture</a>
+    <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0">Release v0.2.0</a>
+    <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/LICENSE">Apache-2.0 license</a>
+  </footer>
+</body>
+</html>
