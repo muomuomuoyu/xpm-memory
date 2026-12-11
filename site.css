@@ -53,6 +53,9 @@ h3 { margin: 0 0 .32rem; font-size: 1.12rem; }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.6rem 2.25rem; margin: 0; padding-left: 1.5rem; }
 .steps li::marker { color: var(--accent); font-weight: 700; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem 2.5rem; }
+.release p { max-width: 52rem; margin-bottom: .85rem; }
+.release .actions { margin-block: 1.15rem .8rem; }
+.release code { overflow-wrap: anywhere; }
 .integration p { max-width: 52rem; margin-bottom: .6rem; }
 .footer { flex-wrap: wrap; border-top: 1px solid var(--line); font-size: .94rem; }
 

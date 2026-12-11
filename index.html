@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>XPM — Engineering State &amp; Context Governance</title>
-  <meta name="description" content="XPM is open-source engineering state and context governance infrastructure for multi-agent development. Recover tasks and hand off work across AI sessions.">
+  <title>XPM v0.3.0 — Engineering State &amp; Context Governance</title>
+  <meta name="description" content="Open-source, AI-agnostic engineering state and context governance. Preserve tasks, checkpoints, and evidence, then resume with scoped context across AI sessions.">
   <link rel="canonical" href="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="alternate" hreflang="en" href="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="alternate" hreflang="zh-CN" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="alternate" hreflang="x-default" href="https://muomuomuoyu.github.io/xpm-memory/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="XPM">
-  <meta property="og:title" content="XPM — Engineering State &amp; Context Governance">
-  <meta property="og:description" content="XPM is open-source engineering state and context governance infrastructure for multi-agent development. Recover tasks and hand off work across AI sessions.">
+  <meta property="og:title" content="XPM v0.3.0 — Engineering State &amp; Context Governance">
+  <meta property="og:description" content="Open-source, AI-agnostic engineering state and context governance. Preserve tasks, checkpoints, and evidence, then resume with scoped context across AI sessions.">
   <meta property="og:url" content="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="stylesheet" href="site.css">
 </head>
@@ -30,9 +30,9 @@
       <div>
         <p class="project-name">Cross-AI Project Memory</p>
         <h1>Engineering State<br>&amp; Context Governance</h1>
-        <p class="lead">XPM preserves engineering state across agents, models, and sessions. It gives each task the current context it needs, so a fresh AI session can pick up the work and continue.</p>
+        <p class="lead">XPM is open-source infrastructure for AI-assisted engineering. It preserves tasks, checkpoints, and evidence across agents, models, and sessions, and gives each task the context it needs to continue.</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory">View source on GitHub</a>
+          <a class="button primary" href="#download">Get XPM v0.3.0</a>
           <a class="button" href="https://github.com/muomuomuoyu/xpm-memory#quick-start">Read the quick start</a>
         </div>
       </div>
@@ -41,9 +41,26 @@
         <ol class="timeline">
           <li><span class="step">01</span><div><strong>Outgoing agent</strong><span>Saves the checkpoint and pauses the task.</span></div></li>
           <li><span class="step">02</span><div><strong>XPM engineering state</strong><span>Preserves the task, requirements, claims, and evidence.</span></div></li>
-          <li><span class="step">03</span><div><strong>Incoming agent</strong><span>Inspects the checkpoint and takes over from a fresh session.</span></div></li>
+          <li><span class="step">03</span><div><strong>Incoming agent</strong><span>Checks the checkpoint and resumes with the task’s saved context scope.</span></div></li>
         </ol>
       </div>
+    </section>
+    <section class="section">
+      <h2>What XPM governs</h2>
+      <div class="grid">
+        <div><h3>Engineering state</h3><p>Git versions decisions and handoff records. The local runtime tracks task ownership, resource claims, checkpoints, and verification evidence so an incoming agent can verify where to resume.</p></div>
+        <div><h3>Context governance</h3><p>A task’s scope sets which project knowledge it retrieves by default. The Context Governor preserves required constraints and budgets optional context. The Context Ledger records the context sent on each turn to support deduplication and recovery.</p></div>
+      </div>
+    </section>
+    <section class="section release" id="download" aria-labelledby="release-heading">
+      <h2 id="release-heading">Download XPM v0.3.0</h2>
+      <p><strong>Task scope survives handoff.</strong> Set a default retrieval scope with <code>xpm begin "Review retry policy" --scope gateway</code>. Task-bound lookups, agent takeover, and context recovery after compaction reuse it. A named scope includes shared project records. An explicit scope can override a single lookup.</p>
+      <p>This release also fixes two history-query edge cases and preserves the behavior of existing unscoped tasks.</p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory/releases/download/v0.3.0/xpm_memory-0.3.0-py3-none-any.whl">Download Python wheel</a>
+        <a class="button" href="https://github.com/muomuomuoyu/xpm-memory/releases/download/v0.3.0/xpm-opensource-0.3.0.zip">Download source ZIP</a>
+      </div>
+      <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0">Release notes and SHA-256 checksums</a>
     </section>
     <section class="section">
       <h2>How AI agent hot-swapping works</h2>
@@ -53,23 +70,16 @@
         <li><h3>Resume in a fresh session</h3><p>Take over the task through the CLI. Load only the rules, checkpoint, and project knowledge needed to continue.</p></li>
       </ol>
     </section>
-    <section class="section">
-      <h2>How XPM governs an AI coding project</h2>
-      <div class="grid">
-        <div><h3>Engineering state</h3><p>Git preserves versioned decisions and handoff records. The local runtime tracks task ownership, resource claims, checkpoints, and verification evidence.</p></div>
-        <div><h3>Context governance</h3><p>The Context Governor checks what the task needs, preserves required constraints, and budgets optional context per turn. The Context Ledger tracks emitted fragments and request revisions for deduplication and recovery.</p></div>
-      </div>
-    </section>
     <section class="section integration">
       <h2>Integration status</h2>
-      <p>The generic CLI is verified. Windows Codex CLI hooks have live acceptance in v0.2.0. Antigravity has adapter tests, with live IDE acceptance pending. A new agent needs access to the project, XPM worktree, and corresponding runtime.</p>
+      <p>The generic CLI workflow is verified. Codex CLI 0.153.4 hooks have been verified on Windows. Antigravity has adapter tests, with live IDE acceptance pending. A new agent needs access to the project, XPM worktree, and corresponding runtime.</p>
       <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/docs/platforms.md">See the full platform matrix</a>
     </section>
   </main>
   <footer class="frame footer">
     <a href="https://github.com/muomuomuoyu/xpm-memory">xpm-memory</a>
     <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/docs/architecture.md">Architecture</a>
-    <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0">Release v0.2.0</a>
+    <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0">Release v0.3.0</a>
     <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/LICENSE">Apache-2.0 license</a>
   </footer>
 </body>

@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>XPM — 工程状态与上下文治理</title>
-  <meta name="description" content="XPM 是面向多智能体协同开发的开源工程状态与上下文治理基础设施。支持 AI 智能体热插拔、跨会话恢复任务和按需读取上下文。">
+  <title>XPM v0.3.0 — 工程状态与上下文治理</title>
+  <meta name="description" content="XPM 是独立于 AI 模型和平台的开源工程状态与上下文治理基础设施。保存任务、检查点和证据，让智能体跨会话按任务范围恢复工作。">
   <link rel="canonical" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="alternate" hreflang="en" href="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="alternate" hreflang="zh-CN" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="alternate" hreflang="x-default" href="https://muomuomuoyu.github.io/xpm-memory/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="XPM">
-  <meta property="og:title" content="XPM — 工程状态与上下文治理">
-  <meta property="og:description" content="XPM 是面向多智能体协同开发的开源工程状态与上下文治理基础设施。支持 AI 智能体热插拔、跨会话恢复任务和按需读取上下文。">
+  <meta property="og:title" content="XPM v0.3.0 — 工程状态与上下文治理">
+  <meta property="og:description" content="XPM 是独立于 AI 模型和平台的开源工程状态与上下文治理基础设施。保存任务、检查点和证据，让智能体跨会话按任务范围恢复工作。">
   <meta property="og:url" content="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="stylesheet" href="../site.css">
 </head>
@@ -30,9 +30,9 @@
       <div>
         <p class="project-name">Cross-AI Project Memory</p>
         <h1>工程状态与<br>上下文治理</h1>
-        <p class="lead">XPM 跨智能体、模型和会话持久保存工程状态，为当前任务提供所需的有效上下文，让新的 AI 会话可以接手续做。</p>
+        <p class="lead">XPM 是面向 AI 协同开发的开源基础设施。它跨智能体、模型和会话保存任务、检查点和证据，并按任务提供所需上下文，让接手方从上次停下的位置继续。</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory">在 GitHub 查看源码</a>
+          <a class="button primary" href="#download">获取 XPM v0.3.0</a>
           <a class="button" href="https://github.com/muomuomuoyu/xpm-memory/blob/main/README.zh-CN.md#快速开始">阅读快速开始</a>
         </div>
       </div>
@@ -41,9 +41,26 @@
         <ol class="timeline">
           <li><span class="step">01</span><div><strong>原智能体</strong><span>保存检查点并暂停任务。</span></div></li>
           <li><span class="step">02</span><div><strong>XPM 工程状态</strong><span>持久保存任务、需求、占用和证据。</span></div></li>
-          <li><span class="step">03</span><div><strong>接手智能体</strong><span>在全新会话中检查记录并接管。</span></div></li>
+          <li><span class="step">03</span><div><strong>接手智能体</strong><span>在新会话中核对检查点，沿用任务保存的检索范围。</span></div></li>
         </ol>
       </div>
+    </section>
+    <section class="section">
+      <h2>XPM 管理哪些工程信息</h2>
+      <div class="grid">
+        <div><h3>工程状态</h3><p>Git 管理技术决策和交接记录的版本。本地运行时跟踪任务归属、资源占用、检查点和验证证据，接手方可以据此核对进度和恢复位置。</p></div>
+        <div><h3>上下文治理</h3><p>任务范围指定默认检索哪些工程知识。Context Governor 保留必要约束，为可选内容分配预算。Context Ledger 记录每轮已提供的上下文，支持去重和恢复。</p></div>
+      </div>
+    </section>
+    <section class="section release" id="download" aria-labelledby="release-heading">
+      <h2 id="release-heading">下载 XPM v0.3.0</h2>
+      <p><strong>任务交接时沿用检索范围。</strong> 通过 <code>xpm begin "Review retry policy" --scope gateway</code> 保存任务的默认检索范围。按任务查询、智能体接管和上下文压缩后恢复都会沿用该范围。按命名范围检索时仍包含项目共享资料，单次查询可以显式覆盖。</p>
+      <p>本版还修复了两处历史查询问题，未设置范围的现有任务仍按原方式检索。</p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory/releases/download/v0.3.0/xpm_memory-0.3.0-py3-none-any.whl">下载 Python Wheel</a>
+        <a class="button" href="https://github.com/muomuomuoyu/xpm-memory/releases/download/v0.3.0/xpm-opensource-0.3.0.zip">下载源码 ZIP</a>
+      </div>
+      <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0">查看发布说明与 SHA-256 校验值</a>
     </section>
     <section class="section">
       <h2>AI 智能体热插拔如何工作</h2>
@@ -53,23 +70,16 @@
         <li><h3>从新会话恢复</h3><p>用 CLI 接管任务，按需读取当前规则、检查点和有关工程知识。</p></li>
       </ol>
     </section>
-    <section class="section">
-      <h2>XPM 如何治理 AI 协同开发</h2>
-      <div class="grid">
-        <div><h3>工程状态</h3><p>Git 保存版本化的技术决策与交接记录。本地运行时跟踪任务归属、资源占用、检查点和验证证据。</p></div>
-        <div><h3>上下文治理</h3><p>Context Governor 按任务需要选择上下文，保留必要约束，并为可选内容设定单轮预算。Context Ledger 记录已发出的片段和用户要求版本，支持去重与恢复。</p></div>
-      </div>
-    </section>
     <section class="section integration">
       <h2>平台接入状态</h2>
-      <p>通用 CLI 工作流已验证。v0.2.0 的 Codex CLI Hooks 已在 Windows 实机验收。Antigravity 有适配器测试，IDE 实机验收待完成。接手方需要访问工程、XPM 记忆工作树和对应的运行时状态。</p>
+      <p>通用 CLI 工作流已验证。Codex CLI 0.153.4 的 Hooks 已在 Windows 实机验收。Antigravity 有适配器测试，IDE 实机验收待完成。接手方需要访问工程、XPM 记忆工作树和对应的运行时状态。</p>
       <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/docs/platforms.md">查看完整平台矩阵</a>
     </section>
   </main>
   <footer class="frame footer">
     <a href="https://github.com/muomuomuoyu/xpm-memory">xpm-memory</a>
     <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/docs/architecture.md">系统架构</a>
-    <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0">v0.2.0 发行版</a>
+    <a href="https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0">v0.3.0 发行版</a>
     <a href="https://github.com/muomuomuoyu/xpm-memory/blob/main/LICENSE">Apache-2.0 许可证</a>
   </footer>
 </body>
