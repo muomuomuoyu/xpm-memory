@@ -13,7 +13,7 @@ XPM 是面向大型及超大型多智能体协同开发的 AI 无关型软件工
 
 具备工程访问权限的新智能体可以从全新会话恢复任务，按需取得继续工作所需的上下文。
 
-[**v0.2.0**](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0) 是核心功能与 CLI 的首个稳定版，提供通用 CLI 工作流。Codex CLI Hooks 已在 Windows 通过实机验收。各端的具体范围见[平台接入](#平台接入)。
+[**v0.3.0**](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0) 支持为任务保存默认检索范围。通用 CLI 提供完整交接流程。Windows 上的 Codex CLI Hooks 实机验收记录来自 v0.2.0，详见[平台接入](#平台接入)。
 
 ## AI 智能体热插拔
 
@@ -158,7 +158,7 @@ Context Governor 对单轮注入内容实行估算预算。Context Ledger 记录
 
 ## 快速开始
 
-需要带 SQLite 的 **Python 3.10+** 以及 **Git 2.42+**。进入源码目录执行 `python -m pip install .`。从源码免安装调用 CLI 可执行 `python -m xpm.cli --help`。Wheel 和升级步骤见[发行页](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0)及[安装指南](docs/installation.md)。
+需要带 SQLite 的 **Python 3.10+** 以及 **Git 2.42+**。进入源码目录执行 `python -m pip install .`。从源码免安装调用 CLI 可执行 `python -m xpm.cli --help`。Wheel 和升级步骤见[发行页](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.3.0)及[安装指南](docs/installation.md)。
 
 在临时目录中创建并关联一个虚构工程。记忆工作树和运行时目录均放在工程目录之外。
 
@@ -198,7 +198,7 @@ python tools/project_memory.py finish TASK_ID --status completed --summary "Revi
 
 可使用[虚构限流器设计](examples/demo-project/docs/rate-limiter.md)作为审查对象。预置样例见[虚构演示工程](examples/demo-project/README.md)和[数据生成脚本](examples/seed_demo.py)。文件占用、归档轮次接续及更多任务命令见 [CLI 使用说明](docs/usage.md)。
 
-当前开发分支支持 `begin --scope NAME`。查询、接管与关联新轮次会沿用任务记录的检索范围。详见[任务检索范围](docs/usage.md#task-scoped-retrieval)。
+使用 `begin --scope NAME` 为任务保存默认检索范围。查询、接管与关联新轮次会沿用任务记录的检索范围。详见[任务检索范围](docs/usage.md#task-scoped-retrieval)。
 
 ## 性能与验证
 
@@ -208,7 +208,7 @@ python tools/project_memory.py finish TASK_ID --status completed --summary "Revi
 
 ## 限制与路线图
 
-- **本地协调。** 参与协议的工具通过共享的本地运行时交互。分布式调度、跨云状态同步和自主团队编排超出 v0.2.0 的能力范围。
+- **本地协调。** 参与协议的工具通过共享的本地运行时交互。分布式调度、跨云状态同步和自主团队编排超出 v0.3.0 的能力范围。
 - **证据边界。** 操作员登记和证据检查在本地信任边界内运行。同等文件系统权限的进程可以修改本地状态。Unity、Blender、Maven 和 JavaScript/TypeScript 验证适配器是模拟桩，其证据不能用于通过验收。
 - **待开展工作。** Desktop 与 Antigravity 实机验收、重依赖与多仓库负载、资产快照和编辑器未保存状态检测、自动调参及成本归因仍待推进。会话级硬上限与模型请求前的实时 Token 上限尚未实现。详见[功能矩阵](docs/FEATURE_MATRIX.md)。
 

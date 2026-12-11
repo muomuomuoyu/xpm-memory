@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xpm-memory"
-version = "0.2.0"
-description = "Cross-AI Project Memory & Low-Token Context Governor"
+version = "0.3.0"
+description = "AI-agnostic engineering state and context governance for multi-agent development"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

@@ -49,7 +49,7 @@ Record the actual outcome; the summary and test text do not grant technical veri
 
 ## Task-scoped retrieval
 
-In the current development source, set a default knowledge scope when registering a task:
+Set a default knowledge scope when registering a task:
 
 ```bash
 python tools/project_memory.py begin "Review gateway retry behavior" --scope gateway
