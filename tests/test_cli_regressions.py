@@ -125,5 +125,35 @@ class CliAuditRegressions(unittest.TestCase):
         self.assertNotIn("context_scope", task)
         self.assertEqual([row["id"]], [hit["id"] for hit in task["context"]["results"]])
 
+    def test_all_scope_task_can_search_history(self):
+        records = set()
+        for scope, status in (("project", "unverified"), ("edge", "deprecated")):
+            title = f"Gateway retry policy {scope}"
+            row = self.memory.add({"title": title, "summary": title, "body": title,
+                                   "category": "01_architecture", "scope": scope, "status": status})
+            records.add(row["id"])
+        task = self.memory.begin("Gateway retry", cwd=self.project, scope="all")["id"]
+
+        for command in ("search", "context"):
+            with self.subTest(command=command):
+                response = self.cli(command, "--task", task, "--history")
+                self.assertEqual(0, response.returncode, response.stderr)
+                result = json.loads(response.stdout)
+                if command == "context":
+                    result = result["results"]
+                self.assertEqual(records, {hit["id"] for hit in result})
+
+        with Memory(self.root, fallback=True) as fallback:
+            results = fallback.context("Gateway retry", task=task, history=True)["results"]
+            self.assertEqual(records, {hit["id"] for hit in results})
+
+    def test_explicit_history_query_accepts_stale_task_hint(self):
+        row = self.memory.add({"title": "Shared gateway retry", "summary": "Recorded retry policy",
+                               "body": "The project has retry defaults.", "category": "01_architecture"})
+        response = self.cli("search", "Gateway retry", "--scope", "project", "--history",
+                            "--task", "00000000-0000-0000-0000-000000000001")
+        self.assertEqual(0, response.returncode, response.stderr)
+        self.assertEqual([row["id"]], [record["id"] for record in json.loads(response.stdout)])
+
 if __name__ == "__main__":
     unittest.main()

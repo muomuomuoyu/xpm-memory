@@ -441,13 +441,14 @@ def execute(memory, project, args, command):
         options = {"category": args.category, "limit": args.limit, "history": args.history,
                    "scope": args.scope, "provenance": args.provenance, "candidates": args.candidates}
         task = args.task
-        state = memory.task(task) if task else {}
+        state = None
         has_filter = bool((args.scope and args.scope not in {"all", "project"}) or args.category or args.provenance)
         if args.query is not None:
             query = args.query
         elif has_filter and name != "context":
             query = ""
         elif task:
+            state = memory.task(task)
             query = state["goal"]
         else:
             query = ""
@@ -455,7 +456,9 @@ def execute(memory, project, args, command):
             raise Error("请输入检索关键词、任务 ID，或指定 --category/--provenance 过滤条件")
         if name == "context":
             return memory.context(query, task=task, budget=args.budget, project_root=project, **options)
-        if options["scope"] is None:
+        if task and options["scope"] is None:
+            if state is None:
+                state = memory.task(task)
             options["scope"] = state.get("context_scope")
         hits = memory.search(query, failures=name == "failures", project_root=project, **options)
         if not args.history:
