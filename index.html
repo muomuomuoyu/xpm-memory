@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>XPM — AI Agent Handoff and Persistent Engineering State</title>
-  <meta name="description" content="XPM (Cross-AI Project Memory) is open-source infrastructure for AI coding agent handoff. Recover tasks, requirements, checkpoints, and evidence in a fresh session.">
+  <title>XPM — Engineering State &amp; Context Governance</title>
+  <meta name="description" content="XPM is open-source engineering state and context governance infrastructure for multi-agent development. Recover tasks and hand off work across AI sessions.">
   <link rel="canonical" href="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="alternate" hreflang="en" href="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="alternate" hreflang="zh-CN" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="alternate" hreflang="x-default" href="https://muomuomuoyu.github.io/xpm-memory/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="XPM">
-  <meta property="og:title" content="XPM — AI Agent Handoff and Persistent Engineering State">
-  <meta property="og:description" content="XPM (Cross-AI Project Memory) is open-source infrastructure for AI coding agent handoff. Recover tasks, requirements, checkpoints, and evidence in a fresh session.">
+  <meta property="og:title" content="XPM — Engineering State &amp; Context Governance">
+  <meta property="og:description" content="XPM is open-source engineering state and context governance infrastructure for multi-agent development. Recover tasks and hand off work across AI sessions.">
   <meta property="og:url" content="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="stylesheet" href="site.css">
 </head>
@@ -29,8 +29,8 @@
     <section class="hero">
       <div>
         <p class="project-name">Cross-AI Project Memory</p>
-        <h1>Switch AI agents.<br>Resume your task.</h1>
-        <p class="lead">XPM persists engineering state across AI coding agents, models, and sessions. Bring a fresh agent into an existing project with its current requirements, checkpoint, resource claims, and verification evidence.</p>
+        <h1>Engineering State<br>&amp; Context Governance</h1>
+        <p class="lead">XPM preserves engineering state across agents, models, and sessions. It gives each task the current context it needs, so a fresh AI session can pick up the work and continue.</p>
         <div class="actions">
           <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory">View source on GitHub</a>
           <a class="button" href="https://github.com/muomuomuoyu/xpm-memory#quick-start">Read the quick start</a>
@@ -54,10 +54,10 @@
       </ol>
     </section>
     <section class="section">
-      <h2>What XPM tracks</h2>
+      <h2>How XPM governs an AI coding project</h2>
       <div class="grid">
-        <div><h3>Persistent engineering knowledge</h3><p>A Git worktree stores versioned decisions, rules, and handoff records. SQLite indexes the knowledge for local retrieval.</p></div>
-        <div><h3>Live task state</h3><p>The local runtime tracks ownership, resource claims, checkpoints, and the evidence required for verified acceptance.</p></div>
+        <div><h3>Engineering state</h3><p>Git preserves versioned decisions and handoff records. The local runtime tracks task ownership, resource claims, checkpoints, and verification evidence.</p></div>
+        <div><h3>Context governance</h3><p>The Context Governor checks what the task needs, preserves required constraints, and budgets optional context per turn. The Context Ledger tracks emitted fragments and request revisions for deduplication and recovery.</p></div>
       </div>
     </section>
     <section class="section integration">

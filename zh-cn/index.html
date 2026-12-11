@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>XPM — AI 智能体热插拔、跨会话任务交接与工程状态管理</title>
-  <meta name="description" content="XPM（Cross-AI Project Memory）是开源 AI 软件工程基础设施。新智能体可从独立会话恢复需求、检查点与占用，接手续做并保留验收证据。">
+  <title>XPM — 工程状态与上下文治理</title>
+  <meta name="description" content="XPM 是面向多智能体协同开发的开源工程状态与上下文治理基础设施。支持 AI 智能体热插拔、跨会话恢复任务和按需读取上下文。">
   <link rel="canonical" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="alternate" hreflang="en" href="https://muomuomuoyu.github.io/xpm-memory/">
   <link rel="alternate" hreflang="zh-CN" href="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="alternate" hreflang="x-default" href="https://muomuomuoyu.github.io/xpm-memory/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="XPM">
-  <meta property="og:title" content="XPM — AI 智能体热插拔、跨会话任务交接与工程状态管理">
-  <meta property="og:description" content="XPM（Cross-AI Project Memory）是开源 AI 软件工程基础设施。新智能体可从独立会话恢复需求、检查点与占用，接手续做并保留验收证据。">
+  <meta property="og:title" content="XPM — 工程状态与上下文治理">
+  <meta property="og:description" content="XPM 是面向多智能体协同开发的开源工程状态与上下文治理基础设施。支持 AI 智能体热插拔、跨会话恢复任务和按需读取上下文。">
   <meta property="og:url" content="https://muomuomuoyu.github.io/xpm-memory/zh-cn/">
   <link rel="stylesheet" href="../site.css">
 </head>
@@ -29,8 +29,8 @@
     <section class="hero">
       <div>
         <p class="project-name">Cross-AI Project Memory</p>
-        <h1>更换 AI 智能体，<br>继续同一个工程任务。</h1>
-        <p class="lead">XPM 面向多智能体协同开发，持久保存独立于模型和会话的工程状态。新智能体可以根据当前需求、检查点、资源占用和验收证据接手已有工程。</p>
+        <h1>工程状态与<br>上下文治理</h1>
+        <p class="lead">XPM 跨智能体、模型和会话持久保存工程状态，为当前任务提供所需的有效上下文，让新的 AI 会话可以接手续做。</p>
         <div class="actions">
           <a class="button primary" href="https://github.com/muomuomuoyu/xpm-memory">在 GitHub 查看源码</a>
           <a class="button" href="https://github.com/muomuomuoyu/xpm-memory/blob/main/README.zh-CN.md#快速开始">阅读快速开始</a>
@@ -54,10 +54,10 @@
       </ol>
     </section>
     <section class="section">
-      <h2>XPM 保存什么</h2>
+      <h2>XPM 如何治理 AI 协同开发</h2>
       <div class="grid">
-        <div><h3>持久工程知识</h3><p>Git 工作树保存版本化的决策、规则和交接记录。SQLite 为知识提供可重建的本地检索索引。</p></div>
-        <div><h3>运行时任务状态</h3><p>本地运行时跟踪任务归属、资源占用、检查点和验证通过所需的证据。</p></div>
+        <div><h3>工程状态</h3><p>Git 保存版本化的技术决策与交接记录。本地运行时跟踪任务归属、资源占用、检查点和验证证据。</p></div>
+        <div><h3>上下文治理</h3><p>Context Governor 按任务需要选择上下文，保留必要约束，并为可选内容设定单轮预算。Context Ledger 记录已发出的片段和用户要求版本，支持去重与恢复。</p></div>
       </div>
     </section>
     <section class="section integration">
