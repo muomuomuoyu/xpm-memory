@@ -2,11 +2,16 @@
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Platform integration](#platform-integration) · [Documentation](#documentation)
 
-**AI-agnostic software engineering infrastructure for large-scale multi-agent development.**
+**Engineering State & Context Governance for Multi-Agent Software Development.**
 
 **Agents are replaceable. Engineering state is persistent.**
 
-XPM gives AI agents and human developers a shared, durable record of what to do, what has been done, which resources are in use, and what the evidence supports. A new agent can pick up an engineering task from a clean session using the project’s state and source files.
+XPM is AI-agnostic software engineering infrastructure designed for large-scale multi-agent development.
+
+- **Engineering state** records current requirements, decisions, task ownership, checkpoints, resource claims, and verification evidence across agents and sessions.
+- **Context governance** determines what a task needs to see. It checks knowledge validity, protects required constraints, budgets optional context per turn, and deduplicates emitted fragments.
+
+A fresh agent with project access can recover the task and load the context it needs to continue.
 
 [**v0.2.0**](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0) is the first stable release for the core and CLI. It includes a generic CLI workflow and Windows live acceptance for Codex CLI hooks. See [platform integration](#platform-integration) for the scope of each.
 
