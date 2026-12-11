@@ -198,6 +198,8 @@ python tools/project_memory.py finish TASK_ID --status completed --summary "Revi
 
 可使用[虚构限流器设计](examples/demo-project/docs/rate-limiter.md)作为审查对象。预置样例见[虚构演示工程](examples/demo-project/README.md)和[数据生成脚本](examples/seed_demo.py)。文件占用、归档轮次接续及更多任务命令见 [CLI 使用说明](docs/usage.md)。
 
+当前开发分支支持 `begin --scope NAME`。查询、接管与关联新轮次会沿用任务记录的检索范围。详见[任务检索范围](docs/usage.md#task-scoped-retrieval)。
+
 ## 性能与验证
 
 - **发行版验证。** [v0.2.0 发行说明](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0)记录了 113 项源码回归及 4 项已安装 Wheel 自检。[12 项 CI 矩阵](https://github.com/muomuomuoyu/xpm-memory/actions/runs/46873357250)在 Windows、Linux 和 macOS 的 Python 3.10–3.13 上全部通过。客户端实机证据见[平台接入](#平台接入)。

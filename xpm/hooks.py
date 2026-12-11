@@ -250,7 +250,7 @@ def _handle(memory, event, project, name, session, turn, simulated, reservations
             query = task["goal"]
             hits, _ = memory.retrieve(query, category=None, strict=True, task=None,
                                       branch_override=task["branch"], base_override=task["base_commit"],
-                                      project_root=task["cwd"])
+                                      project_root=task["cwd"], scope=task.get("context_scope"))
             invalidations = memory.pending_invalidations(session)
             return _issue(memory, session, task["turn"], name, task["id"], budget,
                           invalidations + parts + _knowledge(memory, hits), simulated, reservations,

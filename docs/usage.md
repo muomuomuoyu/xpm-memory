@@ -47,6 +47,19 @@ python tools/project_memory.py finish <task-id> --status completed --summary "Co
 
 Record the actual outcome; the summary and test text do not grant technical verification. `handoff --inspect` is read-only and rejects `--file`, `--data`, and `--stdin`. Archived tasks reject new checkpoints.
 
+## Task-scoped retrieval
+
+In the current development source, set a default knowledge scope when registering a task:
+
+```bash
+python tools/project_memory.py begin "Review gateway retry behavior" --scope gateway
+python tools/project_memory.py context --task TASK_ID
+```
+
+Use the task ID returned by `begin`. Without an explicit `--scope`, `search`, `failures`, and `context` use the task's saved scope. A named lookup includes records in that scope and shared `project` records. An explicit scope on one query overrides the task default for that query.
+
+The scope remains attached to an open task when an agent takes over. A new round linked to a parent task inherits its scope unless `begin` supplies another scope. The scope selection controls matching knowledge. Workspace access, resource claims and acceptance gates follow the existing project policies.
+
 ## Cross-AI Handoff & Takeover
 
 Before stopping an open task, save a checkpoint with progress and next steps, publish a handoff, and pause:

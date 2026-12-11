@@ -383,6 +383,8 @@ class Memory(Tasks):
         state = self.task(task) if task else {}
         if task and not rehydrate:
             loaded = dict(self.state.execute("SELECT memory,revision FROM loaded WHERE task=?", (task,)))
+        if options.get("scope") is None and state.get("context_scope"):
+            options["scope"] = state["context_scope"]
         root = self._resolve_project_root(project_root, task=task)
         hits = self.search(query, category=category, skip=loaded, branch=state.get("branch", branch_override),
                            base=state.get("base_commit", base_override), strict=strict,

@@ -80,6 +80,7 @@ def make_parser():
     begin.add_argument("goal")
     for flag in ("agent", "session", "turn", "instance", "parent", "category"):
         begin.add_argument("--" + flag)
+    begin.add_argument("--scope", help="保存任务默认检索范围，关联的新轮次默认继承")
     begin.add_argument("--budget", type=int, default=800)
     begin.add_argument("--pid", type=int)
     begin.add_argument("--request-file", type=Path, help="完整用户原话，使用 UTF-8 文件")
@@ -439,20 +440,23 @@ def execute(memory, project, args, command):
     if name in {"search", "failures", "context"}:
         options = {"category": args.category, "limit": args.limit, "history": args.history,
                    "scope": args.scope, "provenance": args.provenance, "candidates": args.candidates}
-        task = getattr(args, "task", None)
+        task = args.task
+        state = memory.task(task) if task else {}
         has_filter = bool((args.scope and args.scope not in {"all", "project"}) or args.category or args.provenance)
         if args.query is not None:
             query = args.query
         elif has_filter and name != "context":
             query = ""
         elif task:
-            query = memory.task(task)["goal"]
+            query = state["goal"]
         else:
             query = ""
         if not query and (name == "context" or not has_filter):
             raise Error("请输入检索关键词、任务 ID，或指定 --category/--provenance 过滤条件")
         if name == "context":
             return memory.context(query, task=task, budget=args.budget, project_root=project, **options)
+        if options["scope"] is None:
+            options["scope"] = state.get("context_scope")
         hits = memory.search(query, failures=name == "failures", project_root=project, **options)
         if not args.history:
             memory.note_exposures(task, hits)
@@ -476,7 +480,7 @@ def execute(memory, project, args, command):
     if name == "begin":
         return memory.begin(args.goal, agent=args.agent or "manual", session=args.session, turn=args.turn, cwd=project,
                             instance=args.instance, parent=args.parent, pid=args.pid, budget=args.budget, category=args.category,
-                            original=args.request_file.read_text(encoding="utf-8-sig") if args.request_file else None,
+                            scope=args.scope, original=args.request_file.read_text(encoding="utf-8-sig") if args.request_file else None,
                             request_source="cli_user_file" if args.request_file else None)
     if name == "request":
         if args.request_action == "revise":

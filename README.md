@@ -198,6 +198,8 @@ python tools/project_memory.py finish TASK_ID --status completed --summary "Revi
 
 Use the [fictional rate limiter design](examples/demo-project/docs/rate-limiter.md) as the subject of the review. For seeded examples, see the [fictional demo](examples/demo-project/README.md) and [seeding script](examples/seed_demo.py). See [CLI usage](docs/usage.md) for claiming files, continuing archived rounds, and inspecting task records.
 
+The current development source supports `begin --scope NAME`. Task-bound retrieval, takeover and linked rounds reuse the recorded scope. See [task-scoped retrieval](docs/usage.md#task-scoped-retrieval).
+
 ## Benchmarks and verification
 
 - **Release verification.** The [v0.2.0 release](https://github.com/muomuomuoyu/xpm-memory/releases/tag/v0.2.0) records 113 source regressions and four installed-wheel self-tests. Its [12-job CI matrix](https://github.com/muomuomuoyu/xpm-memory/actions/runs/46873357250) passed on Windows, Linux and macOS with Python 3.10–3.13. Native client evidence is listed separately under [platform integration](#platform-integration).

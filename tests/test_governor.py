@@ -130,3 +130,21 @@ class GovernorTests(unittest.TestCase):
         hard = "禁止缩短门槛，除非净空超过 2.25 m。"
         issued = reserve(self.memory, "s", "t", "g", "", "SessionStart", 0, [("rule", 1, hard, True)])
         self.assertEqual(hard, issued["text"])
+
+    def test_task_scope_survives_compaction_recovery(self):
+        def add_scope(title, body, scope):
+            return self.memory.add({"title": title, "summary": body, "body": body,
+                                    "category": "01_architecture", "scope": scope})
+        selected = add_scope("Gateway retry for outbound edge", "Gateway retry uses a capped jitter window.", "edge")
+        excluded = add_scope("Gateway retry for queued data", "Gateway retry drains rejected updates overnight.", "queue")
+        prompt = "Refine the Gateway retry policy while preserving idempotency"
+        self.memory.begin(prompt, agent="codex", session="governor", turn="one",
+                          cwd=self.project, scope="edge", execute_search=False)
+        start = self.hook("UserPromptSubmit", prompt=prompt)
+        self.assertIn(selected["id"], str(start))
+        self.assertNotIn(excluded["id"], str(start))
+
+        self.hook("PreCompact", event_id="scoped-compact")
+        recovered = self.hook("SessionStart", source="compact", event_id="scoped-compact")
+        self.assertIn(selected["id"], str(recovered))
+        self.assertNotIn(excluded["id"], str(recovered))
